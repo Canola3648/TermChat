@@ -8,6 +8,7 @@
 #include <string.h>
 
 #ifndef _WIN32
+#  include <dirent.h>
 #  include <sys/select.h>
 #  include <unistd.h>
 #endif
@@ -881,12 +882,13 @@ int tc_poll(tc_ctx *ctx, int timeout_ms)
 }
 
 /* ================================================================ cofre */
+int tc_profile_name_valid(const char *name);
+
 int tc_default_data_dir(const char *profile, char *out, size_t outlen)
 {
     char base[1024];
     if (!profile || !*profile) profile = "padrao";
-    for (const char *p = profile; *p; p++)
-        if (!(isalnum((unsigned char)*p) || *p == '-' || *p == '_')) return TC_ERR_INVALID;
+    if (!tc_profile_name_valid(profile)) return TC_ERR_INVALID;
 #ifdef _WIN32
     const char *ad = getenv("APPDATA");
     if (!ad) return TC_ERR;
@@ -1368,4 +1370,55 @@ int tc_check_environment(const char *data_dir, const char *tor_hint, tc_env_repo
     }
     r->vault_exists = tc_vault_exists(data_dir);
     return (r->tor_ok && r->data_ok) ? TC_OK : TC_ERR;
+}
+
+/* ================================================================ perfis */
+int tc_profile_name_valid(const char *name)
+{
+    size_t n = name ? strlen(name) : 0;
+    if (n == 0 || n >= TC_PROFILE_MAX) return 0;
+    for (const char *p = name; *p; p++)
+        if (!(isalnum((unsigned char)*p) || *p == '-' || *p == '_')) return 0;
+    return 1;
+}
+
+static int name_cmp(const void *a, const void *b) { return strcmp((const char *)a, (const char *)b); }
+
+static void consider_profile(char names[][TC_PROFILE_MAX], int *n, int max, const char *name)
+{
+    if (*n >= max || !tc_profile_name_valid(name)) return;
+    char dir[1100];
+    if (tc_default_data_dir(name, dir, sizeof dir) != TC_OK || !tc_vault_exists(dir)) return;
+    tc_strcpy(names[(*n)++], name, TC_PROFILE_MAX);
+}
+
+int tc_profiles_list(char names[][TC_PROFILE_MAX], int max)
+{
+    char probe[1100], base[1100];
+    if (tc_default_data_dir("x", probe, sizeof probe) != TC_OK) return 0;
+    tc_strcpy(base, probe, sizeof base);
+    base[strlen(base) - 2] = 0;   /* tira o separador e o "x" */
+    int n = 0;
+#ifdef _WIN32
+    char pat[1200];
+    snprintf(pat, sizeof pat, "%s\\*", base);
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pat, &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] != '.')
+                consider_profile(names, &n, max, fd.cFileName);
+        } while (FindNextFileA(h, &fd));
+        FindClose(h);
+    }
+#else
+    DIR *d = opendir(base);
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d))) if (e->d_name[0] != '.') consider_profile(names, &n, max, e->d_name);
+        closedir(d);
+    }
+#endif
+    qsort(names, (size_t)n, TC_PROFILE_MAX, name_cmp);
+    return n;
 }

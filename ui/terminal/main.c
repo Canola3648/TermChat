@@ -45,6 +45,13 @@ static void exe_dir(char *out, size_t n)
 }
 
 /* ------------------------------------------------------------ tela de entrada */
+static int header_width(const theme_t *T)
+{
+    int w = 0;
+    for (int i = 0; i < T->nheader; i++) if (utf8_len(T->header[i]) > w) w = utf8_len(T->header[i]);
+    return w;
+}
+
 static void login_draw(ui_t *ui, const char **msg, int nmsg, const char *label, const char *input, int masked,
                        const char *err)
 {
@@ -60,7 +67,7 @@ static void login_draw(ui_t *ui, const char **msg, int nmsg, const char *label, 
     int row = top;
     P("\x1b[38;2;%u;%u;%um", T->hi.r, T->hi.g, T->hi.b);
     for (int i = 0; i < T->nheader; i++) {
-        int col = (W - utf8_len(T->header[i])) / 2;
+        int col = (W - header_width(T)) / 2;
         if (col < 0) col = 0;
         P("\x1b[%d;%dH%s", ++row, col + 1, T->header[i]);
     }
@@ -106,7 +113,8 @@ static int login_read(ui_t *ui, const char **msg, int nmsg, const char *label, c
             continue;
         }
         if (k == K_ENTER) return 0;
-        if (k == K_ESC || k == K_CTRL_C || k == K_CTRL_Q) return -1;
+        if (k == K_ESC) return -1;
+        if (k == K_CTRL_C || k == K_CTRL_Q) return -2;
         if (k == K_BACKSPACE && len) { len = utf8_prev(out, len); out[len] = 0; }
         else if (k == K_CTRL_U) { len = 0; out[0] = 0; }
         else if (k >= 0x20 && k < 0x110000) {
@@ -120,21 +128,26 @@ static int login_read(ui_t *ui, const char **msg, int nmsg, const char *label, c
 
 static void wipe(char *s, size_t n) { volatile char *v = s; while (n--) *v++ = 0; }
 
+/* Abre (ou cria) o cofre de ui->data_dir. 0 = aberto, 1 = voltar para a lista, -1 = sair. */
 static int do_login(ui_t *ui)
 {
     char pw[256], pw2[256];
     const char *err = "";
+    int r;
     if (!tc_vault_exists(ui->data_dir)) {
+        char title[160];
+        snprintf(title, sizeof title, "Novo cofre: %s", ui->profile);
         const char *msg[] = {
-            "Primeira vez neste perfil. Vamos criar o seu cofre local.",
+            title,
             "A senha protege a sua identidade, os contatos e as conversas neste PC.",
             "Não existe recuperação: se esquecer a senha, os dados ficam ilegíveis.",
             "Use /backup depois para guardar uma cópia (que continua cifrada).",
+            "(Esc volta)",
         };
         for (;;) {
-            if (login_read(ui, msg, 4, "crie uma senha: ", pw, sizeof pw, 1, err)) return -1;
+            if ((r = login_read(ui, msg, 5, "crie uma senha: ", pw, sizeof pw, 1, err))) return r == -1 ? 1 : -1;
             if (strlen(pw) < TC_MIN_PASSWORD) { err = "Mínimo de 8 caracteres. Uma frase longa é melhor ainda."; continue; }
-            if (login_read(ui, msg, 4, "repita a senha:  ", pw2, sizeof pw2, 1, "")) return -1;
+            if ((r = login_read(ui, msg, 5, "repita a senha:  ", pw2, sizeof pw2, 1, ""))) { wipe(pw, sizeof pw); return r == -1 ? 1 : -1; }
             if (strcmp(pw, pw2) != 0) { err = "As duas senhas não batem. Tente de novo."; continue; }
             break;
         }
@@ -151,12 +164,11 @@ static int do_login(ui_t *ui)
         wipe(pw, sizeof pw); wipe(pw2, sizeof pw2);
         return orc == TC_OK ? 0 : -1;
     }
-    const char *msg[] = { "Cofre trancado.", "" };
     char who[200];
-    snprintf(who, sizeof who, "perfil: %s", ui->profile);
-    msg[1] = who;
+    snprintf(who, sizeof who, "Cofre: %s", ui->profile);
+    const char *msg[] = { who, "(Esc volta)" };
     for (int tries = 0; tries < 5; tries++) {
-        if (login_read(ui, msg, 2, "senha: ", pw, sizeof pw, 1, err)) return -1;
+        if ((r = login_read(ui, msg, 2, "senha: ", pw, sizeof pw, 1, err))) return r == -1 ? 1 : -1;
         const char *wait[] = { "Abrindo o cofre..." };
         login_draw(ui, wait, 1, "", "", 0, "");
         int rc = tc_open(&ui->ctx, ui->data_dir, pw);
@@ -165,6 +177,129 @@ static int do_login(ui_t *ui)
         err = rc == TC_ERR_PASSWORD ? "Senha incorreta." : tc_strerror(rc);
     }
     return -1;
+}
+
+static void set_profile(ui_t *ui, const char *name)
+{
+    snprintf(ui->profile, sizeof ui->profile, "%s", name);
+    tc_default_data_dir(name, ui->data_dir, sizeof ui->data_dir);
+}
+
+/* ------------------------------------------------------------ escolha do cofre */
+static void pick_draw(ui_t *ui, char names[][TC_PROFILE_MAX], int n, int sel, const char *typed, const char *err)
+{
+    theme_t *T = &ui->th;
+    int W, H;
+    term_size(&W, &H);
+    char buf[16384];
+    size_t o = 0;
+#define P(...) do { int _n = snprintf(buf + o, sizeof buf - o, __VA_ARGS__); if (_n > 0) o += (size_t)_n; if (o >= sizeof buf) o = sizeof buf - 1; } while (0)
+#define C(c) P("\x1b[38;2;%u;%u;%um", (c).r, (c).g, (c).b)
+#define BG(c) P("\x1b[48;2;%u;%u;%um", (c).r, (c).g, (c).b)
+    P("\x1b[?25l");
+    BG(T->bg);
+    P("\x1b[2J");
+    int items = n + 1;
+    int top = H / 2 - (T->nheader + items + 8) / 2;
+    if (top < 0) top = 0;
+    int row = top;
+    C(T->hi);
+    for (int i = 0; i < T->nheader; i++) {
+        int col = (W - header_width(T)) / 2;
+        P("\x1b[%d;%dH%s", ++row, (col < 0 ? 0 : col) + 1, T->header[i]);
+    }
+    row += 2;
+    int col = (W - 40) / 2;
+    if (col < 1) col = 1;
+    C(T->fg);
+    P("\x1b[%d;%dHEscolha o cofre:", row++, col);
+    row++;
+    int maxshow = H - row - 6;
+    if (maxshow < 3) maxshow = 3;
+    int first = sel >= maxshow ? sel - maxshow + 1 : 0;
+    for (int i = first; i < items && i < first + maxshow; i++) {
+        P("\x1b[%d;%dH", row++, col);
+        if (i == sel) { BG(T->sel); C(T->hi); P(" > "); }
+        else { C(T->fg); P("   "); }
+        if (i < n) P("%-34s", names[i]);
+        else { if (i != sel) C(T->dim); P("%-34s", "+ criar novo cofre"); }
+        BG(T->bg);
+    }
+    row++;
+    C(T->dim);
+    P("\x1b[%d;%dH↑/↓ escolhe, Enter abre, ou digite o nome. Esc sai.", row++, col);
+    if (err && *err) { C(T->err); P("\x1b[%d;%dH%s", row, col, err); }
+    row++;
+    C(T->hi);
+    P("\x1b[%d;%dHnome: ", row, col);
+    C(T->fg);
+    P("%s\x1b[?25h", typed);
+    term_write(buf, o);
+#undef P
+#undef C
+#undef BG
+}
+
+/* 0 = escolheu (ui->profile/data_dir prontos), -1 = sair. */
+static int pick_profile(ui_t *ui)
+{
+    char names[64][TC_PROFILE_MAX];
+    int n = tc_profiles_list(names, 64);
+    int sel = 0;
+    char typed[TC_PROFILE_MAX] = "";
+    const char *err = "";
+    int creating = (n == 0);
+    for (;;) {
+        if (creating) {
+            char nm[64];
+            const char *msg[] = {
+                n == 0 ? "Nenhum cofre neste PC ainda. Vamos criar o primeiro." : "Criar um cofre novo.",
+                "Dê um nome a ele (letras, números, - e _). Ex.: pessoal, trabalho.",
+                n == 0 ? "" : "(Esc volta para a lista)",
+            };
+            int r = login_read(ui, msg, 3, "nome do cofre: ", nm, sizeof nm, 0, err);
+            if (r == -2 || (r == -1 && n == 0)) return -1;
+            if (r == -1) { creating = 0; err = ""; continue; }
+            if (!tc_profile_name_valid(nm)) { err = "Nome inválido: use só letras, números, - e _ (até 32)."; continue; }
+            char dir[1024];
+            tc_default_data_dir(nm, dir, sizeof dir);
+            if (tc_vault_exists(dir)) { err = "Já existe um cofre com esse nome."; continue; }
+            set_profile(ui, nm);
+            return 0;
+        }
+        pick_draw(ui, names, n, sel, typed, err);
+        int k;
+        while ((k = term_key()) == K_NONE) {
+#ifdef _WIN32
+            Sleep(20);
+#else
+            usleep(20000);
+#endif
+        }
+        err = "";
+        if (k == K_UP) { sel = (sel + n) % (n + 1); typed[0] = 0; }
+        else if (k == K_DOWN || k == K_TAB) { sel = (sel + 1) % (n + 1); typed[0] = 0; }
+        else if (k == K_ESC) { if (typed[0]) typed[0] = 0; else return -1; }
+        else if (k == K_CTRL_C || k == K_CTRL_Q) return -1;
+        else if (k == K_BACKSPACE) { size_t l = strlen(typed); if (l) typed[l - 1] = 0; }
+        else if (k == K_ENTER) {
+            if (typed[0]) {
+                int hit = -1;
+                for (int i = 0; i < n; i++) if (!strcmp(names[i], typed)) hit = i;
+                if (hit < 0) { err = "Nenhum cofre com esse nome. Para criar, escolha \"+ criar novo cofre\"."; continue; }
+                sel = hit;
+            }
+            if (sel == n) { creating = 1; err = ""; continue; }
+            set_profile(ui, names[sel]);
+            return 0;
+        } else if (k > 0x20 && k < 0x80 && strlen(typed) + 1 < sizeof typed) {
+            size_t l = strlen(typed);
+            typed[l] = (char)k;
+            typed[l + 1] = 0;
+            /* pula a seleção para o primeiro nome que começa com o que foi digitado */
+            for (int i = 0; i < n; i++) if (!strncmp(names[i], typed, l + 1)) { sel = i; break; }
+        }
+    }
 }
 
 /* ------------------------------------------------------------ verificação inicial */
@@ -201,8 +336,14 @@ static int basecheck(ui_t *ui, const char *tor_hint, chk_item *it, int *n)
     else ADD(CHK_WARN, "Pasta de temas incompleta (%s). Usando os temas embutidos.", ui->themes_dir);
     if (r.data_ok) ADD(CHK_OK, "Pasta de dados ok: %s", ui->data_dir);
     else ADD(CHK_FAIL, "Não consigo gravar em %s. Verifique permissões ou use --dados <pasta>.", ui->data_dir);
-    ADD(CHK_INFO, r.vault_exists ? "Cofre do perfil '%s' encontrado." : "Perfil '%s' novo: o cofre será criado agora.",
-        ui->profile);
+    if (!ui->profile[0]) {
+        char nm[64][TC_PROFILE_MAX];
+        int np = tc_profiles_list(nm, 64);
+        if (np) ADD(CHK_INFO, "%d cofre(s) neste PC: escolha na próxima tela.", np);
+        else ADD(CHK_INFO, "Nenhum cofre neste PC ainda: crie um na próxima tela.");
+    } else {
+        ADD(CHK_INFO, r.vault_exists ? "Cofre '%s' encontrado." : "Cofre '%s' novo: será criado agora.", ui->profile);
+    }
 #undef ADD
     return worst;
 }
@@ -457,7 +598,7 @@ int main(int argc, char **argv)
     static ui_t ui_s;
     ui_t *ui = &ui_s;
     G = ui;
-    const char *profile = "padrao", *data = NULL, *theme = NULL, *tor = NULL, *restore = NULL;
+    const char *profile = NULL, *data = NULL, *theme = NULL, *tor = NULL, *restore = NULL;
     int check_only = 0;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -474,9 +615,14 @@ int main(int argc, char **argv)
         else { fprintf(stderr, "Opção desconhecida: %s (veja --ajuda)\n", a); return 2; }
         i++;
     }
-    snprintf(ui->profile, sizeof ui->profile, "%s", data ? "(pasta)" : profile);
+    int choose = !profile && !data && !restore;   /* sem perfil na linha de comando: mostra a lista */
+    if (restore && !profile && !data) profile = "padrao";
+    snprintf(ui->profile, sizeof ui->profile, "%s", data ? "(pasta)" : choose ? "" : profile);
     if (data) snprintf(ui->data_dir, sizeof ui->data_dir, "%s", data);
-    else if (tc_default_data_dir(profile, ui->data_dir, sizeof ui->data_dir) != TC_OK) {
+    else if (choose) {
+        tc_default_data_dir("x", ui->data_dir, sizeof ui->data_dir);
+        ui->data_dir[strlen(ui->data_dir) - 2] = 0;   /* pasta-base dos cofres */
+    } else if (tc_default_data_dir(profile, ui->data_dir, sizeof ui->data_dir) != TC_OK) {
         fprintf(stderr, "Nome de perfil inválido: use letras, números, - e _.\n");
         return 2;
     }
@@ -507,7 +653,14 @@ int main(int argc, char **argv)
         return 1;
     }
     if (basecheck_screen(ui, tor) != 0) { term_restore(); return 1; }
-    if (do_login(ui) != 0 || !ui->ctx) { term_restore(); return 1; }
+    for (;;) {
+        if (choose && pick_profile(ui) != 0) { term_restore(); return 1; }
+        int lr = do_login(ui);
+        if (lr == 0 && ui->ctx) break;
+        if (lr == 1 && choose) continue;   /* Esc na senha: volta para a lista */
+        term_restore();
+        return 1;
+    }
 
     char saved[64];
     if (!theme && tc_setting_get(ui->ctx, "tema", saved, sizeof saved) == TC_OK)

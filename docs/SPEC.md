@@ -149,6 +149,7 @@ Se os dois se adicionam ao mesmo tempo, o `CONTACT_REQ` de um chega para quem j�
 **Login = cofre local.** Não existe conta nem servidor: "entrar" é destrancar os arquivos deste PC.
 
 - Pasta por perfil: `%APPDATA%\\TermChat\\<perfil>\\` (Windows) e `~/.termchat/<perfil>/` (Linux/macOS). Perfil padrão: `padrao`. `termchat --perfil trabalho` usa outra identidade, outros contatos e outro cofre. `--dados <pasta>` aponta uma pasta qualquer (ex.: pendrive).
+- **Escolha do cofre ao abrir:** sem `--perfil`, o app lista os cofres existentes neste PC (setas ou digitando o nome) e oferece "+ criar novo cofre", em que a pessoa dá o nome do cofre. Só depois pede a senha (Esc volta para a lista). A lista mostra os nomes dos cofres a quem abrir o app; o conteúdo continua protegido pela senha (aceito pelo usuário). `--perfil nome` abre direto.
 - **Senha obrigatória** (decidido), mínimo de 8 caracteres. Na primeira execução o app cria o cofre e pede a senha duas vezes.
 - `vault.tcv`: uma **chave mestra** aleatória de 256 bits, embrulhada (XChaCha20-Poly1305) por uma chave derivada da senha com **Argon2id** (`crypto_pwhash`, nível MODERATE: 256 MB, 3 passadas). Trocar a senha (`/senha`) só reembrulha a chave mestra; os dados não são recifrados.
 - **Sem recuperação.** Se a senha for esquecida, os dados ficam ilegíveis. O app avisa isso ao criar o cofre.

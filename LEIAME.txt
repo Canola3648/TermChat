@@ -13,7 +13,9 @@ COMO USAR EM OUTRO PC
      em redes privadas: o TermChat só fala com o Tor no próprio PC.
    - Fica mais bonito no "Terminal" do Windows (clique direito em uma pasta >
      Abrir no Terminal, e digite .\termchat.exe).
-3. Na primeira vez, crie uma senha. Ela NÃO tem recuperação.
+3. Escolha o cofre na lista (setas ou digite o nome) e digite a senha.
+   Na primeira vez, escolha "+ criar novo cofre", dê um nome (ex.: pessoal)
+   e crie uma senha. Ela NÃO tem recuperação.
 4. Espere a barra de cima mostrar "tor: online" (de 10 segundos a alguns
    minutos na primeira vez).
 
@@ -34,7 +36,8 @@ e avisa o que falta. Para só conferir, sem abrir: termchat.exe --verificar
 
 ONDE FICAM OS DADOS
 %APPDATA%\TermChat\<perfil>   (cofre cifrado; a pasta do programa não guarda nada)
-Para ter outra identidade no mesmo PC:  termchat.exe --perfil outro
+Para ter outra identidade no mesmo PC: "+ criar novo cofre" na lista.
+Para abrir direto um cofre, sem a lista: termchat.exe --perfil nome
 Para trocar o tema:                       /tema ambar   (ou dos-azul, fosforo-verde)
 
 O Tor incluso é o Tor Expert Bundle 0.4.9.17 oficial (licenças em tor\licencas).

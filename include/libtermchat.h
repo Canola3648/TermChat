@@ -84,6 +84,10 @@ typedef struct tc_ctx tc_ctx;
 /* Pasta padrão do perfil: %APPDATA%\TermChat\<perfil> ou ~/.termchat/<perfil>. */
 int  tc_default_data_dir(const char *profile, char *out, size_t outlen);
 int  tc_vault_exists(const char *data_dir);
+/* Perfis (cofres) que existem na pasta padrão deste usuário, em ordem alfabética. Retorna quantos. */
+#define TC_PROFILE_MAX 33
+int  tc_profiles_list(char names[][TC_PROFILE_MAX], int max);
+int  tc_profile_name_valid(const char *name);
 /* Cria o cofre (chave mestra embrulhada pela senha via Argon2id) e a identidade. */
 int  tc_vault_create(const char *data_dir, const char *password);
 /* Restaura um arquivo de /backup numa pasta de perfil vazia. */
