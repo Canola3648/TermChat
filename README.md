@@ -15,17 +15,19 @@ cmake --build build
 ctest --test-dir build
 ```
 
-O programa fica em `build\termchat.exe`, com a pasta `build\themes\` ao lado.
+O `termchat.exe` é gerado na raiz do projeto, ao lado de `themes\` e `tools\tor\`.
+Para levar a outro PC basta copiar a pasta inteira (veja o [LEIAME.txt](LEIAME.txt)).
 
 ## Rodar
 
-O TermChat precisa do **tor** instalado (ele não vem embutido). Ele procura nesta ordem: `--tor <caminho>`,
-o caminho salvo com `/tor`, a variável `TERMCHAT_TOR`, o `PATH` e uma pasta `tools\tor\` ao lado do programa.
-Para desenvolvimento, o Tor Expert Bundle já está em `tools\tor\`.
+O TermChat precisa do **tor**. Ele procura nesta ordem: `--tor <caminho>`, o caminho salvo com `/tor`,
+a variável `TERMCHAT_TOR`, o `PATH` e `tools\tor\tor\tor.exe` ao lado do programa (já incluso nesta pasta).
+Ao abrir, uma verificação inicial avisa se faltar o tor, os temas ou permissão na pasta de dados.
 
 ```powershell
-.\build\termchat.exe
-.\build\termchat.exe --perfil trabalho --tema ambar
+.\termchat.exe
+.\termchat.exe --perfil trabalho --tema ambar
+.\termchat.exe --verificar
 ```
 
 Na primeira vez ele cria o cofre (a senha não tem recuperação). Depois:

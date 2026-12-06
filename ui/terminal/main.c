@@ -167,6 +167,131 @@ static int do_login(ui_t *ui)
     return -1;
 }
 
+/* ------------------------------------------------------------ verificação inicial */
+typedef struct { int lv; char text[1200]; } chk_item;
+enum { CHK_OK, CHK_INFO, CHK_WARN, CHK_FAIL };
+
+static int file_ok(const char *dir, const char *name)
+{
+    char p[1200];
+    snprintf(p, sizeof p, "%s/%s", dir, name);
+    FILE *f = fopen(p, "rb");
+    if (f) fclose(f);
+    return f != NULL;
+}
+
+/* Retorna o pior nível encontrado. */
+static int basecheck(ui_t *ui, const char *tor_hint, chk_item *it, int *n)
+{
+    tc_env_report r;
+    int worst = CHK_OK;
+    *n = 0;
+#define ADD(lv_, ...) do { it[*n].lv = (lv_); snprintf(it[*n].text, sizeof it[0].text, __VA_ARGS__); \
+                           if ((lv_) > worst) { worst = (lv_); } (*n)++; } while (0)
+    tc_check_environment(ui->data_dir, tor_hint, &r);
+    if (r.tor_ok) ADD(CHK_OK, "Tor encontrado: %s", r.tor_path);
+    else {
+        ADD(CHK_WARN, "Tor NÃO encontrado. Sem ele o TermChat não conecta (só abre o histórico e a fila).");
+        ADD(CHK_INFO, "%s", tc_tor_help());
+        ADD(CHK_INFO, "Na pasta do TermChat ele fica em tools\\tor\\tor\\tor.exe.");
+    }
+    int themes = file_ok(ui->themes_dir, "fosforo-verde.ini") + file_ok(ui->themes_dir, "ambar.ini") +
+                 file_ok(ui->themes_dir, "dos-azul.ini");
+    if (themes == 3) ADD(CHK_OK, "Temas encontrados em %s", ui->themes_dir);
+    else ADD(CHK_WARN, "Pasta de temas incompleta (%s). Usando os temas embutidos.", ui->themes_dir);
+    if (r.data_ok) ADD(CHK_OK, "Pasta de dados ok: %s", ui->data_dir);
+    else ADD(CHK_FAIL, "Não consigo gravar em %s. Verifique permissões ou use --dados <pasta>.", ui->data_dir);
+    ADD(CHK_INFO, r.vault_exists ? "Cofre do perfil '%s' encontrado." : "Perfil '%s' novo: o cofre será criado agora.",
+        ui->profile);
+#undef ADD
+    return worst;
+}
+
+static void check_draw(ui_t *ui, chk_item *it, int n, int worst)
+{
+    theme_t *T = &ui->th;
+    int W, H;
+    term_size(&W, &H);
+    char buf[16384];
+    size_t o = 0;
+#define P(...) do { int _n = snprintf(buf + o, sizeof buf - o, __VA_ARGS__); if (_n > 0) o += (size_t)_n; if (o >= sizeof buf) o = sizeof buf - 1; } while (0)
+#define C(c) P("\x1b[38;2;%u;%u;%um", (c).r, (c).g, (c).b)
+    P("\x1b[?25l\x1b[48;2;%u;%u;%um\x1b[2J", T->bg.r, T->bg.g, T->bg.b);
+    int row = 2, col = 3;
+    C(T->hi);
+    P("\x1b[%d;%dHVERIFICAÇÃO INICIAL DO TERMCHAT %s", row, col, TC_VERSION);
+    row += 2;
+    for (int i = 0; i < n && row < H - 3; i++) {
+        const char *mark = it[i].lv == CHK_OK ? "[ OK ]" : it[i].lv == CHK_WARN ? "[AVISO]" : it[i].lv == CHK_FAIL ? "[FALHA]" : "       ";
+        rgb c = it[i].lv == CHK_OK ? T->hi : it[i].lv == CHK_WARN ? T->warn : it[i].lv == CHK_FAIL ? T->err : T->dim;
+        C(c);
+        P("\x1b[%d;%dH%-7s ", row, col, mark);
+        C(it[i].lv == CHK_INFO ? T->dim : T->fg);
+        /* quebra simples na largura da tela */
+        const char *s = it[i].text;
+        int width = W - col - 10;
+        if (width < 20) width = 20;
+        int first = 1;
+        while (*s && row < H - 3) {
+            size_t take = utf8_offset(s, width);
+            if (s[take]) { size_t sp = take; while (sp > 0 && s[sp] != ' ') sp--; if (sp > 0) take = sp; }
+            if (!first) P("\x1b[%d;%dH", row, col + 8);
+            P("%.*s", (int)take, s);
+            s += take;
+            while (*s == ' ') s++;
+            row++;
+            first = 0;
+        }
+    }
+    row++;
+    C(worst == CHK_FAIL ? T->err : T->warn);
+    if (worst == CHK_FAIL) P("\x1b[%d;%dHNão dá para continuar. Tecle qualquer tecla para sair.", row, col);
+    else P("\x1b[%d;%dHEnter continua mesmo assim, Esc sai.", row, col);
+    P("\x1b[?25h");
+    term_write(buf, o);
+#undef C
+#undef P
+}
+
+/* 0 = seguir, -1 = sair */
+static int basecheck_screen(ui_t *ui, const char *tor_hint)
+{
+    chk_item it[12];
+    int n;
+    int worst = basecheck(ui, tor_hint, it, &n);
+    if (worst <= CHK_INFO) return 0;
+    check_draw(ui, it, n, worst);
+    for (;;) {
+        int k = term_key();
+        if (k == K_NONE) {
+#ifdef _WIN32
+            Sleep(30);
+#else
+            usleep(30000);
+#endif
+            continue;
+        }
+        if (k == K_RESIZE) { check_draw(ui, it, n, worst); continue; }
+        if (worst == CHK_FAIL) return -1;
+        if (k == K_ENTER) return 0;
+        if (k == K_ESC || k == K_CTRL_C || k == K_CTRL_Q) return -1;
+    }
+}
+
+static int basecheck_print(ui_t *ui, const char *tor_hint)
+{
+    chk_item it[12];
+    int n;
+    int worst = basecheck(ui, tor_hint, it, &n);
+    printf("Verificação inicial do TermChat %s\n\n", TC_VERSION);
+    for (int i = 0; i < n; i++) {
+        const char *mark = it[i].lv == CHK_OK ? "[ OK ] " : it[i].lv == CHK_WARN ? "[AVISO]" : it[i].lv == CHK_FAIL ? "[FALHA]" : "       ";
+        printf("%s %s\n", mark, it[i].text);
+    }
+    printf("\n%s\n", worst <= CHK_INFO ? "Tudo certo." : worst == CHK_WARN ? "Funciona com limitações (veja os avisos)." : "Falta algo essencial.");
+    return worst >= CHK_WARN ? 1 : 0;
+}
+
 /* ------------------------------------------------------------ eventos do núcleo */
 static void on_event(const tc_event *ev, void *user)
 {
@@ -333,11 +458,13 @@ int main(int argc, char **argv)
     ui_t *ui = &ui_s;
     G = ui;
     const char *profile = "padrao", *data = NULL, *theme = NULL, *tor = NULL, *restore = NULL;
+    int check_only = 0;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         const char *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(a, "--ajuda") || !strcmp(a, "--help") || !strcmp(a, "-h")) { usage(); return 0; }
         if (!strcmp(a, "--versao") || !strcmp(a, "--version")) { printf("TermChat %s\n", TC_VERSION); return 0; }
+        if (!strcmp(a, "--verificar") || !strcmp(a, "--check")) { check_only = 1; continue; }
         if (!v) { fprintf(stderr, "Falta o valor de %s (veja --ajuda)\n", a); return 2; }
         if (!strcmp(a, "--perfil") || !strcmp(a, "--profile")) profile = v;
         else if (!strcmp(a, "--dados") || !strcmp(a, "--data")) data = v;
@@ -364,8 +491,13 @@ int main(int argc, char **argv)
     }
     char ed[1024];
     exe_dir(ed, sizeof ed);
-    snprintf(ui->themes_dir, sizeof ui->themes_dir, "%s/themes", ed);
+#ifdef _WIN32
+    snprintf(ui->themes_dir, sizeof ui->themes_dir, "%.1000s\\themes", ed);
+#else
+    snprintf(ui->themes_dir, sizeof ui->themes_dir, "%.1000s/themes", ed);
+#endif
     theme_load(&ui->th, ui->themes_dir, theme ? theme : "fosforo-verde");
+    if (check_only) return basecheck_print(ui, tor);
 
 #ifdef _WIN32
     SetConsoleTitleA("TermChat");
@@ -374,6 +506,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "Este terminal não suporta o modo necessário (Windows 10 ou mais novo, ou um terminal VT).\n");
         return 1;
     }
+    if (basecheck_screen(ui, tor) != 0) { term_restore(); return 1; }
     if (do_login(ui) != 0 || !ui->ctx) { term_restore(); return 1; }
 
     char saved[64];

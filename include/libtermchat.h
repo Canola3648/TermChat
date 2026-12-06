@@ -105,6 +105,15 @@ const char *tc_my_id(tc_ctx *ctx);                         /* "tc1:..." ou NULL 
 const char *tc_my_contact_id(tc_ctx *ctx);                 /* hex da minha chave de identidade */
 const char *tc_tor_help(void);                             /* como instalar o tor */
 
+/* Verificação inicial (antes de abrir o cofre): acha o tor e testa a pasta de dados. */
+typedef struct {
+    int  tor_ok;            /* achou o executável do tor */
+    char tor_path[1024];
+    int  data_ok;           /* consegue criar/escrever na pasta de dados */
+    int  vault_exists;      /* o perfil já tem cofre */
+} tc_env_report;
+int  tc_check_environment(const char *data_dir, const char *tor_hint, tc_env_report *out);
+
 /* ------------------------------------------------------------ contatos */
 typedef enum {
     TC_CONTACT_PENDING_OUT = 0,  /* eu pedi; aguardando o outro aceitar */

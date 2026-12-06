@@ -1,10 +1,11 @@
 TermChat 0.1 - versão portátil para Windows 10/11
 =================================================
 
-Não precisa instalar nada. Esta pasta já tem o programa, os temas e o Tor.
+Não precisa instalar nada. Esta pasta já tem o programa (termchat.exe),
+os temas (themes) e o Tor (tools\tor). O resto é o código-fonte.
 
 COMO USAR EM OUTRO PC
-1. Copie a pasta TermChat inteira (ou o .zip) para o outro PC e descompacte.
+1. Copie a pasta TermChat inteira para o outro PC (pendrive, rede, zip...).
 2. Dê dois cliques em termchat.exe.
    - O Windows pode mostrar "O Windows protegeu o computador" (o programa
      não é assinado). Clique em "Mais informações" e "Executar assim mesmo".
@@ -26,6 +27,10 @@ COMO CONVERSAR ENTRE OS DOIS PCs
 6. Opcional: /verificar nos dois PCs e confiram se o código é igual.
 
 OUTROS COMANDOS: /ajuda (ou F1). Sair: /sair ou Ctrl+Q.
+
+SE ALGO FALTAR
+Ao abrir, o TermChat confere se o Tor, os temas e a pasta de dados estão ok
+e avisa o que falta. Para só conferir, sem abrir: termchat.exe --verificar
 
 ONDE FICAM OS DADOS
 %APPDATA%\TermChat\<perfil>   (cofre cifrado; a pasta do programa não guarda nada)

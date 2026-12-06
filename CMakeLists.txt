@@ -60,9 +60,9 @@ endif()
 if(WIN32 AND NOT MSVC)
   target_link_options(termchat_ui PRIVATE -static)
 endif()
-add_custom_command(TARGET termchat_ui POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy_directory
-          "${CMAKE_SOURCE_DIR}/ui/terminal/themes" "$<TARGET_FILE_DIR:termchat_ui>/themes")
+# O termchat.exe vai para a raiz do projeto, ao lado de themes/ e tools/tor/:
+# assim basta copiar a pasta para outro PC.
+set_target_properties(termchat_ui PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
 # ---------------------------------------------------------------- testes
 enable_testing()

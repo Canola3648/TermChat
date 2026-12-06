@@ -208,6 +208,7 @@ Eventos: `TC_EV_STATUS` (tor iniciando / conectando com % / online / erro), `TC_
 - Teclas: `Enter` envia, `Tab`/`Shift+Tab` troca de conversa, `Esc` volta ao console, `PgUp`/`PgDn` rolam, `↑`/`↓` repetem comandos, `F1` ajuda, `Ctrl+Q` sai.
 - Comandos (em português, com os nomes em inglês da v0.2 como sinônimos): `/id` (mostra e copia), `/add <id> <apelido> [recado]`, `/aceitar`, `/recusar`, `/chat <apelido>`, `/contatos`, `/verificar`, `/limpar`, `/efemero on|off`, `/renomear`, `/remover`, `/apelido <nome>`, `/tema [nome]`, `/senha`, `/backup <arquivo>`, `/tor <caminho>`, `/sair`.
 - **Temas** em `themes/*.ini` (cores `#RRGGBB`, os 10 caracteres de borda e as linhas do cabeçalho ASCII). Vêm `fosforo-verde`, `ambar` e `dos-azul`, também embutidos no programa caso a pasta suma. O tema escolhido fica salvo no cofre.
+- **Verificação inicial:** ao abrir, confere se acha o tor, os temas e se consegue gravar na pasta de dados; se faltar algo, mostra o quê e como resolver antes do login. `termchat --verificar` só imprime o relatório.
 - A UI de terminal é o exemplo oficial de como usar a API.
 
 ---
@@ -220,10 +221,12 @@ TermChat/
   docs/SPEC.md
   include/libtermchat.h      API pública
   core/                      libtermchat: util, sock, store, proto, tor, api (+ compat.c)
-  ui/terminal/               main, term, view, commands, theme + themes/*.ini
+  ui/terminal/               main, term, view, commands, theme
+  themes/                    temas .ini (lidos ao lado do termchat.exe)
+  termchat.exe               gerado pelo build na raiz: copiar a pasta = levar o app
   tests/                     test_store, test_proto, test_e2e (ctest) e tor_smoke (manual)
   third_party/               libsodium (pré-compilado MinGW) e sqlite (amálgama), conferidos
-  tools/tor/                 Tor Expert Bundle para desenvolvimento (não é distribuído)
+  tools/tor/                 tor.exe oficial + licenças (achado automaticamente)
 ```
 
 Dependências: **libsodium**, **SQLite**. Pré-requisito em tempo de execução: **tor** instalado pelo usuário. Build com **CMake** (Windows: GCC MinGW-w64 + Ninja).

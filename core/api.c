@@ -1353,3 +1353,19 @@ int tc_setting_set(tc_ctx *ctx, const char *key, const char *value)
     if (!value || !*value) return store_kv_del(&ctx->st, name);
     return store_kv_set(&ctx->st, name, value, strlen(value));
 }
+
+/* ================================================================ verificação inicial */
+int tc_check_environment(const char *data_dir, const char *tor_hint, tc_env_report *r)
+{
+    memset(r, 0, sizeof *r);
+    if (lib_init()) return TC_ERR;
+    r->tor_ok = tor_find(tor_hint, r->tor_path, sizeof r->tor_path) == 0;
+    if (tc_mkdirs(data_dir) == 0) {
+        char p[1100];
+        tc_path_join(p, sizeof p, data_dir, ".teste-escrita");
+        r->data_ok = tc_file_write_atomic(p, "ok", 2) == 0;
+        remove(p);
+    }
+    r->vault_exists = tc_vault_exists(data_dir);
+    return (r->tor_ok && r->data_ok) ? TC_OK : TC_ERR;
+}
