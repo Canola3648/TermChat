@@ -70,7 +70,7 @@ void ui_help(ui_t *ui)
     static const char *lines[] = {
         "COMANDOS",
         "  /id                         mostra e copia o seu ID do TermChat",
-        "  /add <id> <apelido> [recado] pede para adicionar um contato",
+        "  /add <id> [apelido] [recado] pede para adicionar um contato (Ctrl+V cola o ID)",
         "  /aceitar [apelido]          aceita um pedido de contato (/accept)",
         "  /recusar [apelido]          recusa e bloqueia o pedido (/reject)",
         "  /chat <apelido>             abre a conversa (ou use Tab)",
@@ -157,14 +157,29 @@ static void cmd(ui_t *ui, char *line)
         char *id = next_word(&p);
         char *nick = next_word(&p);
         while (*p == ' ') p++;
-        if (!id || !nick) { ui_status(ui, LV_WARN, "Uso: /add <id tc1:...> <apelido> [recado]"); return; }
+        if (!id) { ui_status(ui, LV_WARN, "Uso: /add <id tc1:...> [apelido] [recado]  (cole o ID com Ctrl+V)"); return; }
+        char autonick[TC_MAX_NICK + 1];
+        if (!nick) {   /* apelido é opcional: "contato", "contato-2"... (depois dá para /renomear) */
+            snprintf(autonick, sizeof autonick, "contato");
+            for (int i = 2; tc_contact_find(ui->ctx, autonick, NULL) == TC_OK && i < 1000; i++)
+                snprintf(autonick, sizeof autonick, "contato-%d", i);
+            nick = autonick;
+        }
+        if (tc_my_id(ui->ctx) && !strcmp(id, tc_my_id(ui->ctx))) {
+            ui_status(ui, LV_ERR, "Esse é o SEU ID. Cole o ID do outro cofre (o que aparece com /id lá).");
+            return;
+        }
         rc = tc_contact_add(ui->ctx, id, nick, *p ? p : NULL);
         if (rc == TC_OK) {
             ui_reload_contacts(ui);
             if (tc_contact_find(ui->ctx, nick, &c) == TC_OK) ui_open_chat(ui, c.id);
-            ui_status(ui, LV_OK, "Pedido para '%s' na fila. Será entregue quando os dois estiverem online.", nick);
+            ui_log(ui, LV_OK, "Pedido de contato para '%s' criado.", nick);
+            ui_status(ui, LV_OK, "Pedido para '%s' na fila: chega quando os dois estiverem online (pode levar 1 min).", nick);
         } else if (rc == TC_ERR_INVALID) {
-            ui_status(ui, LV_ERR, "ID inválido. Ele começa com tc1: e tem o endereço .onion e a chave.");
+            ui_status(ui, LV_ERR, "ID inválido (%d caracteres). Ele começa com tc1: e tem 113 caracteres. Use /id no outro cofre e cole aqui.",
+                      (int)strlen(id));
+        } else if (rc == TC_ERR_EXISTS) {
+            ui_status(ui, LV_ERR, "Esse contato ou esse apelido já existe. Veja /contatos.");
         } else {
             ui_status(ui, LV_ERR, "Não deu para adicionar: %s.", tc_strerror(rc));
         }

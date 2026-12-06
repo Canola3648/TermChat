@@ -117,6 +117,11 @@ static int login_read(ui_t *ui, const char **msg, int nmsg, const char *label, c
         if (k == K_CTRL_C || k == K_CTRL_Q) return -2;
         if (k == K_BACKSPACE && len) { len = utf8_prev(out, len); out[len] = 0; }
         else if (k == K_CTRL_U) { len = 0; out[0] = 0; }
+        else if (k == K_PASTE) {
+            const char *p = term_paste_text();
+            for (; *p && *p != 13 && *p != 10 && len + 1 < outlen; p++) out[len++] = *p;
+            out[len] = 0;
+        }
         else if (k >= 0x20 && k < 0x110000) {
             char e[4];
             size_t n = utf8_encode((uint32_t)k, e);
@@ -576,6 +581,20 @@ static void on_key(ui_t *ui, int k)
     case K_F1: ui_open_chat(ui, NULL); ui_help(ui); break;
     case K_CTRL_C: case K_CTRL_Q: ui->running = 0; break;
     case K_CTRL_L: case K_RESIZE: term_write("\x1b[2J", 4); break;
+    case K_PASTE: {
+        /* cola na posição do cursor; quebras de linha e tabs viram espaço */
+        const char *p = term_paste_text();
+        size_t pl = strlen(p);
+        while (pl && (p[pl - 1] == '\n' || p[pl - 1] == '\r' || p[pl - 1] == ' ')) pl--;
+        if (len + pl > TC_MAX_TEXT) { ui_status(ui, LV_WARN, "Texto colado grande demais (limite de %d bytes).", TC_MAX_TEXT); break; }
+        memmove(ui->input + ui->cursor + pl, ui->input + ui->cursor, len - ui->cursor + 1);
+        for (size_t i = 0; i < pl; i++) {
+            unsigned char c = (unsigned char)p[i];
+            ui->input[ui->cursor + i] = (c < 0x20 || c == 0x7f) ? ' ' : (char)c;
+        }
+        ui->cursor += pl;
+        break;
+    }
     default:
         if (k >= 0x20 && k < 0x110000) {
             char e[4];

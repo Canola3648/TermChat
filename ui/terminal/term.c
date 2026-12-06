@@ -1,6 +1,7 @@
 #include "term.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifdef _WIN32
@@ -35,7 +36,8 @@ int term_init(void)
     if (!SetConsoleMode(hout, old_out | ENABLE_VIRTUAL_TERMINAL_PROCESSING | DISABLE_NEWLINE_AUTO_RETURN) &&
         !SetConsoleMode(hout, old_out | ENABLE_VIRTUAL_TERMINAL_PROCESSING))
         return -2;   /* console antigo sem VT */
-    SetConsoleMode(hin, ENABLE_WINDOW_INPUT | ENABLE_EXTENDED_FLAGS);
+    /* QuickEdit ligado: selecionar com o mouse copia e o clique direito cola. */
+    SetConsoleMode(hin, ENABLE_WINDOW_INPUT | ENABLE_EXTENDED_FLAGS | ENABLE_QUICK_EDIT_MODE);
     term_size(&last_w, &last_h);
     term_write(ENTER_SEQ, sizeof ENTER_SEQ - 1);
     return 0;
@@ -73,6 +75,31 @@ void term_write(const char *s, size_t n)
 }
 
 static WCHAR hi_surrogate = 0;
+static char *paste_buf = NULL;
+
+const char *term_paste_text(void) { return paste_buf ? paste_buf : ""; }
+
+/* Lê a área de transferência (Ctrl+V que o console não tratou sozinho). */
+static int read_clipboard(void)
+{
+    int ok = 0;
+    if (!OpenClipboard(NULL)) return 0;
+    HANDLE h = GetClipboardData(CF_UNICODETEXT);
+    const WCHAR *w = h ? (const WCHAR *)GlobalLock(h) : NULL;
+    if (w) {
+        int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+        char *b = n > 0 ? malloc((size_t)n) : NULL;
+        if (b) {
+            WideCharToMultiByte(CP_UTF8, 0, w, -1, b, n, NULL, NULL);
+            free(paste_buf);
+            paste_buf = b;
+            ok = 1;
+        }
+        GlobalUnlock(h);
+    }
+    CloseClipboard();
+    return ok;
+}
 
 int term_key(void)
 {
@@ -110,8 +137,10 @@ int term_key(void)
         case VK_F1: return K_F1;
         default: break;
         }
+        if (shift && k->wVirtualKeyCode == VK_INSERT) { if (read_clipboard()) return K_PASTE; continue; }
         if (ctrl && !alt) {
             switch (k->wVirtualKeyCode) {
+            case 'V': if (read_clipboard()) return K_PASTE; continue;
             case 'C': return K_CTRL_C;
             case 'Q': return K_CTRL_Q;
             case 'N': return K_CTRL_N;
@@ -257,6 +286,7 @@ int term_key(void)
 }
 
 void term_bell(void) { term_write("\a", 1); }
+const char *term_paste_text(void) { return ""; }   /* no Linux/macOS o terminal cola como teclas comuns */
 #endif
 
 /* ------------------------------------------------------------ UTF-8 */

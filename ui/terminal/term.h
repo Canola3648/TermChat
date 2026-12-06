@@ -9,7 +9,8 @@ enum {
     K_NONE = 0,
     K_ENTER = 0x110000, K_BACKSPACE, K_DELETE, K_LEFT, K_RIGHT, K_UP, K_DOWN,
     K_HOME, K_END, K_PGUP, K_PGDN, K_TAB, K_SHIFT_TAB, K_ESC, K_F1, K_RESIZE,
-    K_CTRL_C, K_CTRL_Q, K_CTRL_N, K_CTRL_P, K_CTRL_L, K_CTRL_U, K_CTRL_W
+    K_CTRL_C, K_CTRL_Q, K_CTRL_N, K_CTRL_P, K_CTRL_L, K_CTRL_U, K_CTRL_W,
+    K_PASTE              /* texto colado: pegue com term_paste_text() */
 };
 
 int  term_init(void);
@@ -18,6 +19,7 @@ void term_size(int *w, int *h);
 int  term_key(void);                 /* não bloqueia; K_NONE se não há tecla */
 void term_write(const char *s, size_t n);
 void term_bell(void);
+const char *term_paste_text(void);   /* texto do último K_PASTE (UTF-8) */
 
 /* Utilidades UTF-8 */
 size_t   utf8_encode(uint32_t cp, char out[4]);
