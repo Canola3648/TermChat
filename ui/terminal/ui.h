@@ -47,6 +47,10 @@ typedef struct {
     char       pending_id[TC_ID_STRLEN];
 
     int        running, dirty;
+
+    /* contadores de eventos (usados pelo modo roteiro) */
+    int        ev_requests, ev_messages, ev_accepted, ev_delivered;
+    char       auto_pw[256];        /* senha vinda do roteiro */
 } ui_t;
 
 /* view.c */

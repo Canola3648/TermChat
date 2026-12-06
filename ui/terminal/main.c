@@ -149,6 +149,8 @@ static int do_login(ui_t *ui)
             "Use /backup depois para guardar uma cópia (que continua cifrada).",
             "(Esc volta)",
         };
+        if (ui->auto_pw[0]) { snprintf(pw, sizeof pw, "%s", ui->auto_pw); snprintf(pw2, sizeof pw2, "%s", ui->auto_pw); }
+        else
         for (;;) {
             if ((r = login_read(ui, msg, 5, "crie uma senha: ", pw, sizeof pw, 1, err))) return r == -1 ? 1 : -1;
             if (strlen(pw) < TC_MIN_PASSWORD) { err = "Mínimo de 8 caracteres. Uma frase longa é melhor ainda."; continue; }
@@ -173,6 +175,8 @@ static int do_login(ui_t *ui)
     snprintf(who, sizeof who, "Cofre: %s", ui->profile);
     const char *msg[] = { who, "(Esc volta)" };
     for (int tries = 0; tries < 5; tries++) {
+        if (ui->auto_pw[0] && tries == 0) snprintf(pw, sizeof pw, "%s", ui->auto_pw);
+        else
         if ((r = login_read(ui, msg, 2, "senha: ", pw, sizeof pw, 1, err))) return r == -1 ? 1 : -1;
         const char *wait[] = { "Abrindo o cofre..." };
         login_draw(ui, wait, 1, "", "", 0, "");
@@ -469,6 +473,7 @@ static void on_event(const tc_event *ev, void *user)
         ui_status(ui, LV_DIM, "%s saiu.", nick);
         break;
     case TC_EV_CONTACT_REQUEST:
+        ui->ev_requests++;
         ui_reload_contacts(ui);
         nick = ui_nick(ui, ev->contact_id);
         ui_log(ui, LV_WARN, "Pedido de contato de '%s'%s%s%s", nick, ev->text && *ev->text ? ": \"" : ".",
@@ -478,11 +483,13 @@ static void on_event(const tc_event *ev, void *user)
         term_bell();
         break;
     case TC_EV_CONTACT_UPDATED:
+        if (ev->state == TC_CONTACT_ACCEPTED) ui->ev_accepted++;
         ui_reload_contacts(ui);
         if (ev->state == TC_CONTACT_ACCEPTED && ev->text && !strcmp(ev->text, "aceito"))
             ui_status(ui, LV_OK, "'%s' agora é seu contato.", ui_nick(ui, ev->contact_id));
         break;
     case TC_EV_MESSAGE:
+        ui->ev_messages++;
         if (!strcmp(ui->cur, ev->contact_id)) {
             tc_mark_read(ui->ctx, ev->contact_id);
             ui_reload_history(ui);
@@ -493,6 +500,7 @@ static void on_event(const tc_event *ev, void *user)
         ui_reload_contacts(ui);
         break;
     case TC_EV_MESSAGE_STATE:
+        if (ev->state == TC_MSG_DELIVERED) ui->ev_delivered++;
         if (!strcmp(ui->cur, ev->contact_id)) ui_reload_history(ui);
         ui_reload_contacts(ui);
         break;
@@ -611,13 +619,171 @@ static void on_key(ui_t *ui, int k)
     }
 }
 
+/* ------------------------------------------------------------ modo roteiro (demonstração) */
+/* --roteiro <arquivo>: o app "digita sozinho" cada linha do arquivo, na tela, como se fosse
+ * o usuário. Linhas especiais:
+ *   #senha <senha>            senha do cofre (cria se o perfil for novo)
+ *   #pausa <segundos>
+ *   #aguarde online           até o Tor ficar online
+ *   #aguarde pedidos|aceitos|mensagens|entregues <n>   até o contador chegar a n
+ *   #aguarde arquivo <caminho>   até o arquivo existir
+ *   #salvar-id <caminho>      grava o meu ID do TermChat no arquivo
+ * Num texto, "@<caminho>" é trocado pelo conteúdo do arquivo (ex.: o ID do outro). */
+static struct {
+    char  **lines;
+    int     n, i;
+    char    typing[TC_MAX_TEXT + 1];
+    size_t  tpos;
+    int     active, typing_on;
+    int64_t next_ms;
+    char    wait_kind[32], wait_arg[1024];
+    int     wait_n;
+} R;
+
+static int64_t now_ms(void)
+{
+#ifdef _WIN32
+    return (int64_t)GetTickCount64();
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+#endif
+}
+
+static int roteiro_load(ui_t *ui, const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    char line[TC_MAX_TEXT + 64];
+    while (fgets(line, sizeof line, f)) {
+        size_t l = strlen(line);
+        while (l && (line[l - 1] == '\n' || line[l - 1] == '\r')) line[--l] = 0;
+        if ((unsigned char)line[0] == 0xEF && (unsigned char)line[1] == 0xBB && (unsigned char)line[2] == 0xBF) {
+            memmove(line, line + 3, l - 2);   /* tira o BOM do UTF-8 */
+            l -= 3;
+        }
+        if (!strncmp(line, "#senha ", 7)) { snprintf(ui->auto_pw, sizeof ui->auto_pw, "%s", line + 7); continue; }
+        if (!l || !strncmp(line, "##", 2)) continue;   /* vazio ou comentário */
+        char **nl = realloc(R.lines, (size_t)(R.n + 1) * sizeof *nl);
+        if (!nl) break;
+        R.lines = nl;
+        R.lines[R.n++] = strdup(line);
+    }
+    fclose(f);
+    R.active = 1;
+    return 0;
+}
+
+static void read_file_trim(const char *path, char *out, size_t n)
+{
+    out[0] = 0;
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+    size_t got = fread(out, 1, n - 1, f);
+    fclose(f);
+    out[got] = 0;
+    while (got && (out[got - 1] == '\n' || out[got - 1] == '\r' || out[got - 1] == ' ')) out[--got] = 0;
+}
+
+/* Troca "@caminho" pelo conteúdo do arquivo. */
+static void expand(const char *in, char *out, size_t n)
+{
+    size_t o = 0;
+    while (*in && o + 1 < n) {
+        if (*in == '@' && (in[1] == '/' || in[1] == '\\' || (in[1] && in[2] == ':'))) {
+            char path[1024];
+            size_t k = 0;
+            in++;
+            while (*in && *in != ' ' && k + 1 < sizeof path) path[k++] = *in++;
+            path[k] = 0;
+            char val[512];
+            read_file_trim(path, val, sizeof val);
+            for (const char *v = val; *v && o + 1 < n; v++) out[o++] = *v;
+            continue;
+        }
+        out[o++] = *in++;
+    }
+    out[o] = 0;
+}
+
+static int wait_done(ui_t *ui)
+{
+    const char *k = R.wait_kind;
+    if (!strcmp(k, "online")) return ui->net == TC_NET_ONLINE;
+    if (!strcmp(k, "pedidos")) return ui->ev_requests >= R.wait_n;
+    if (!strcmp(k, "aceitos")) return ui->ev_accepted >= R.wait_n;
+    if (!strcmp(k, "mensagens")) return ui->ev_messages >= R.wait_n;
+    if (!strcmp(k, "entregues")) return ui->ev_delivered >= R.wait_n;
+    if (!strcmp(k, "arquivo")) { FILE *f = fopen(R.wait_arg, "rb"); if (f) fclose(f); return f != NULL; }
+    return 1;
+}
+
+static void on_key(ui_t *ui, int k);
+
+static void roteiro_step(ui_t *ui)
+{
+    if (!R.active) return;
+    int64_t t = now_ms();
+    if (t < R.next_ms) return;
+    if (R.typing_on) {
+        if (!R.typing[R.tpos]) {
+            on_key(ui, K_ENTER);
+            R.typing_on = 0;
+            R.next_ms = t + 900;
+            return;
+        }
+        const unsigned char *p = (const unsigned char *)R.typing + R.tpos;
+        int len = *p < 0x80 ? 1 : *p >= 0xF0 ? 4 : *p >= 0xE0 ? 3 : 2;
+        uint32_t cp = len == 1 ? *p : (uint32_t)(*p & (0x3F >> (len - 1)));
+        for (int i = 1; i < len; i++) cp = (cp << 6) | (p[i] & 0x3F);
+        on_key(ui, (int)cp);
+        R.tpos += (size_t)len;
+        R.next_ms = t + (R.tpos < 12 ? 45 : 18);   /* digita depressa, mas dá para ver */
+        return;
+    }
+    if (R.wait_kind[0]) {
+        if (!wait_done(ui)) { R.next_ms = t + 200; return; }
+        R.wait_kind[0] = 0;
+        R.next_ms = t + 600;
+        return;
+    }
+    if (R.i >= R.n) {
+        R.active = 0;
+        ui_status(ui, LV_OK, "Roteiro de demonstração concluído. Pode usar o app normalmente.");
+        return;
+    }
+    const char *line = R.lines[R.i++];
+    if (!strncmp(line, "#pausa ", 7)) { R.next_ms = t + (int64_t)(atof(line + 7) * 1000); return; }
+    if (!strncmp(line, "#aguarde ", 9)) {
+        char kind[32] = "", arg[1024] = "";
+        sscanf(line + 9, "%31s %1023[^\n]", kind, arg);
+        snprintf(R.wait_kind, sizeof R.wait_kind, "%s", kind);
+        snprintf(R.wait_arg, sizeof R.wait_arg, "%s", arg);
+        R.wait_n = atoi(arg);
+        ui_status(ui, LV_DIM, "[roteiro] aguardando: %s %s", kind, arg);
+        return;
+    }
+    if (!strncmp(line, "#salvar-id ", 11)) {
+        const char *id = tc_my_id(ui->ctx);
+        FILE *f = id ? fopen(line + 11, "wb") : NULL;
+        if (f) { fputs(id, f); fclose(f); }
+        else { R.i--; R.next_ms = t + 500; }   /* ainda sem ID: tenta de novo */
+        return;
+    }
+    if (line[0] == '#') return;
+    expand(line, R.typing, sizeof R.typing);
+    R.tpos = 0;
+    R.typing_on = 1;
+}
+
 /* ------------------------------------------------------------ main */
 int main(int argc, char **argv)
 {
     static ui_t ui_s;
     ui_t *ui = &ui_s;
     G = ui;
-    const char *profile = NULL, *data = NULL, *theme = NULL, *tor = NULL, *restore = NULL;
+    const char *profile = NULL, *data = NULL, *theme = NULL, *tor = NULL, *restore = NULL, *roteiro = NULL;
     int check_only = 0;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -631,6 +797,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--tema") || !strcmp(a, "--theme")) theme = v;
         else if (!strcmp(a, "--tor")) tor = v;
         else if (!strcmp(a, "--restaurar") || !strcmp(a, "--restore")) restore = v;
+        else if (!strcmp(a, "--roteiro")) roteiro = v;
         else { fprintf(stderr, "Opção desconhecida: %s (veja --ajuda)\n", a); return 2; }
         i++;
     }
@@ -663,6 +830,7 @@ int main(int argc, char **argv)
 #endif
     theme_load(&ui->th, ui->themes_dir, theme ? theme : "fosforo-verde");
     if (check_only) return basecheck_print(ui, tor);
+    if (roteiro && roteiro_load(ui, roteiro) != 0) { fprintf(stderr, "Não consegui ler o roteiro %s\n", roteiro); return 2; }
 
 #ifdef _WIN32
     SetConsoleTitleA("TermChat");
@@ -707,6 +875,7 @@ int main(int argc, char **argv)
         tc_poll(ui->ctx, 30);
         int k;
         while (ui->running && (k = term_key()) != K_NONE) on_key(ui, k);
+        roteiro_step(ui);
         if (ui->dirty) { ui->dirty = 0; ui_render(ui); }
     }
     term_restore();
