@@ -1,0 +1,35 @@
+TermChat 0.1 - versão portátil para Windows 10/11
+=================================================
+
+Não precisa instalar nada. Esta pasta já tem o programa, os temas e o Tor.
+
+COMO USAR EM OUTRO PC
+1. Copie a pasta TermChat inteira (ou o .zip) para o outro PC e descompacte.
+2. Dê dois cliques em termchat.exe.
+   - O Windows pode mostrar "O Windows protegeu o computador" (o programa
+     não é assinado). Clique em "Mais informações" e "Executar assim mesmo".
+   - O Firewall do Windows pode perguntar sobre o tor.exe. Pode permitir só
+     em redes privadas: o TermChat só fala com o Tor no próprio PC.
+   - Fica mais bonito no "Terminal" do Windows (clique direito em uma pasta >
+     Abrir no Terminal, e digite .\termchat.exe).
+3. Na primeira vez, crie uma senha. Ela NÃO tem recuperação.
+4. Espere a barra de cima mostrar "tor: online" (de 10 segundos a alguns
+   minutos na primeira vez).
+
+COMO CONVERSAR ENTRE OS DOIS PCs
+1. Nos dois PCs, digite /id e Enter. O ID (tc1:...) é copiado sozinho.
+2. Mande o ID de um para o outro por um canal que você confia.
+3. No PC 1: /add <ID do PC 2> <apelido>     (cole o ID com Ctrl+V)
+4. No PC 2 aparece o pedido. Digite: /aceitar
+5. Tecle Tab para abrir a conversa e escreva. Enter envia.
+   [fila] = esperando o outro ficar online, [enviado], [entregue].
+6. Opcional: /verificar nos dois PCs e confiram se o código é igual.
+
+OUTROS COMANDOS: /ajuda (ou F1). Sair: /sair ou Ctrl+Q.
+
+ONDE FICAM OS DADOS
+%APPDATA%\TermChat\<perfil>   (cofre cifrado; a pasta do programa não guarda nada)
+Para ter outra identidade no mesmo PC:  termchat.exe --perfil outro
+Para trocar o tema:                       /tema ambar   (ou dos-azul, fosforo-verde)
+
+O Tor incluso é o Tor Expert Bundle 0.4.9.17 oficial (licenças em tor\licencas).
