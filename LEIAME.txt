@@ -40,4 +40,4 @@ Para ter outra identidade no mesmo PC: "+ criar novo cofre" na lista.
 Para abrir direto um cofre, sem a lista: termchat.exe --perfil nome
 Para trocar o tema:                       /tema ambar   (ou dos-azul, fosforo-verde)
 
-O Tor incluso é o Tor Expert Bundle 0.4.9.17 oficial (licenças em tor\licencas).
+O Tor incluso é o Tor Expert Bundle 0.4.9.17 oficial (licenças em tools\tor\licencas).
