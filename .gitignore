@@ -1,0 +1,6 @@
+build/
+build-*/
+third_party/_downloads/
+tools/_downloads/
+tools/tor/
+*.tmp
