@@ -63,7 +63,7 @@ int main(void)
     CHECK_RC(tc_start(B, on_ev, &rb), TC_OK);
     printf("A: %s\nB: %s\n", tc_my_id(A), tc_my_id(B));
     int both = 0;
-    int64_t until = tc_now_ms() + 180000;
+    int64_t until = tc_now_ms() + 600000;   /* tor novo baixa o diretório inteiro */
     while (tc_now_ms() < until && !(ra.online && rb.online) && !ra.err && !rb.err) { tc_poll(A, 20); tc_poll(B, 20); }
     both = ra.online && rb.online;
     CHECK(both);
