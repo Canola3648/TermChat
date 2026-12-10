@@ -7,6 +7,7 @@
 #include <string.h>
 
 #ifndef _WIN32
+#  include <fcntl.h>
 #  include <signal.h>
 #  include <sys/select.h>
 #  include <sys/wait.h>
@@ -84,20 +85,23 @@ int tor_find(const char *hint, char *out, size_t outlen)
             }
     }
 #ifndef _WIN32
-    const char *fixed[] = { "/usr/bin/tor", "/usr/local/bin/tor", "/opt/homebrew/bin/tor" };
-    for (size_t i = 0; i < 3; i++)
+    /* O Debian instala em /usr/bin/tor; o Ubuntu em /usr/sbin/tor (fora do PATH de usuário comum). */
+    const char *fixed[] = { "/usr/bin/tor", "/usr/sbin/tor", "/usr/local/bin/tor", "/opt/homebrew/bin/tor" };
+    for (size_t i = 0; i < sizeof fixed / sizeof fixed[0]; i++)
         if (is_file(fixed[i])) { tc_strcpy(out, fixed[i], outlen); return 0; }
 #endif
     return -1;
 }
 
 /* ------------------------------------------------------------ processo */
+#ifdef _WIN32
 static void quote_arg(tc_buf *b, const char *a)
 {
     buf_append(b, " \"", 2);
     buf_append(b, a, strlen(a));
     buf_append(b, "\"", 1);
 }
+#endif
 
 static int spawn(tc_tor *t, const char *exe, const char **args)
 {
@@ -128,9 +132,11 @@ static int spawn(tc_tor *t, const char *exe, const char **args)
         argv[n++] = exe;
         for (int i = 0; args[i] && n < 63; i++) argv[n++] = args[i];
         argv[n] = NULL;
-        freopen("/dev/null", "r", stdin);
-        freopen("/dev/null", "w", stdout);
-        freopen("/dev/null", "w", stderr);
+        int devnull = open("/dev/null", O_RDWR);
+        if (devnull >= 0) {
+            dup2(devnull, 0); dup2(devnull, 1); dup2(devnull, 2);
+            if (devnull > 2) close(devnull);
+        }
         execv(exe, (char *const *)argv);
         _exit(127);
     }

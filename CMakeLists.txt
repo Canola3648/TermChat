@@ -80,3 +80,27 @@ foreach(t test_store test_proto test_e2e tor_smoke)
     add_test(NAME ${t} COMMAND ${t})
   endif()
 endforeach()
+
+# ---------------------------------------------------------------- instalação (Linux)
+# cmake --install build --prefix /usr/local  ->  bin/termchat e share/termchat/themes/
+if(NOT WIN32)
+  include(GNUInstallDirs)
+  install(TARGETS termchat_ui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  install(DIRECTORY themes/ DESTINATION ${CMAKE_INSTALL_DATADIR}/termchat/themes FILES_MATCHING PATTERN "*.ini")
+endif()
+
+# ---------------------------------------------------------------- termchatd (Linux/macOS)
+# Núcleo em segundo plano para UIs em outro processo (ex.: o Lobby). Protocolo em docs/DAEMON.md.
+if(NOT WIN32)
+  add_executable(termchatd daemon/termchatd.c)
+  target_include_directories(termchatd PRIVATE core ${SODIUM_INCLUDE_DIR})
+  target_link_libraries(termchatd PRIVATE termchat)
+  target_compile_options(termchatd PRIVATE -Wall -Wextra -Wno-unused-parameter)
+  install(TARGETS termchatd RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  install(FILES daemon/termchatd.service DESTINATION lib/systemd/user)
+
+  add_executable(test_daemon tests/test_daemon.c)
+  target_include_directories(test_daemon PRIVATE core)
+  target_compile_options(test_daemon PRIVATE -Wno-unused-function)
+  add_test(NAME test_daemon COMMAND test_daemon $<TARGET_FILE:termchatd>)
+endif()

@@ -5,3 +5,5 @@ tools/_downloads/
 tools/tor/
 *.tmp
 /termchat.exe
+/termchat
+*.tar.gz

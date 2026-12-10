@@ -18,6 +18,20 @@ ctest --test-dir build
 O `termchat.exe` é gerado na raiz do projeto, ao lado de `themes\` e `tools\tor\`.
 Para levar a outro PC basta copiar a pasta inteira (veja o [LEIAME.txt](LEIAME.txt)).
 
+## Compilar (Linux, Debian 12/13)
+
+```sh
+sudo apt install build-essential cmake ninja-build libsodium-dev tor
+cmake -S . -B build -G Ninja
+cmake --build build
+ctest --test-dir build
+sudo cmake --install build --prefix /usr/local   # opcional: termchat no PATH e temas em share/termchat
+```
+
+No Linux o `termchat` também é gerado na raiz do projeto. Os dados ficam em `~/.termchat/<perfil>`.
+O tor do sistema (`/usr/bin/tor`) é achado sozinho; o TermChat sobe uma instância própria, separada do
+serviço `tor` do sistema. O `/id` copia com `wl-copy`, `xclip` ou `xsel`; sem eles, usa a sequência OSC 52 do terminal.
+
 ## Rodar
 
 O TermChat precisa do **tor**. Ele procura nesta ordem: `--tor <caminho>`, o caminho salvo com `/tor`,

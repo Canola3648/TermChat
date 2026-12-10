@@ -60,8 +60,36 @@ static int copy_clipboard(const char *s)
     CloseClipboard();
     return 0;
 #else
-    (void)s;
-    return -1;
+    /* Wayland (wl-copy), X11 (xclip/xsel) ou, sem nenhum, a sequência OSC 52 do terminal. */
+    static const char *cmds[] = { "wl-copy 2>/dev/null", "xclip -selection clipboard 2>/dev/null",
+                                  "xsel --clipboard --input 2>/dev/null" };
+    int first = getenv("WAYLAND_DISPLAY") ? 0 : 1;
+    for (int i = first; i < 3; i++) {
+        if (i > 0 && !getenv("DISPLAY")) break;
+        FILE *p = popen(cmds[i], "w");
+        if (!p) continue;
+        fputs(s, p);
+        if (pclose(p) == 0) return 0;
+    }
+    static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t n = strlen(s);
+    char *o = malloc(n / 3 * 4 + 16);
+    if (!o) return -1;
+    size_t j = 0;
+    for (size_t i = 0; i < n; i += 3) {
+        unsigned v = (unsigned char)s[i] << 16;
+        if (i + 1 < n) v |= (unsigned char)s[i + 1] << 8;
+        if (i + 2 < n) v |= (unsigned char)s[i + 2];
+        o[j++] = b64[(v >> 18) & 63];
+        o[j++] = b64[(v >> 12) & 63];
+        o[j++] = i + 1 < n ? b64[(v >> 6) & 63] : '=';
+        o[j++] = i + 2 < n ? b64[v & 63] : '=';
+    }
+    o[j] = 0;
+    printf("\x1b]52;c;%s\x07", o);
+    fflush(stdout);
+    free(o);
+    return 1;   /* enviado ao terminal, mas sem confirmação */
 #endif
 }
 
@@ -84,7 +112,7 @@ void ui_help(ui_t *ui)
         "  /tema [nome]                troca o tema; sem nome, lista",
         "  /senha                      troca a senha do cofre",
         "  /backup <arquivo>           cópia do cofre (continua cifrada)",
-        "  /tor <caminho>              define onde está o tor.exe",
+        "  /tor <caminho>              define onde está o executável do tor",
         "  /sair                       fecha o TermChat (/quit)",
         "",
         "Texto sem barra vai para a conversa aberta. Para começar com '/', escreva '//'.",
@@ -152,7 +180,12 @@ static void cmd(ui_t *ui, char *line)
         ui_open_chat(ui, NULL);
         ui_log(ui, LV_OK, "Seu ID do TermChat (passe só para quem você quer que fale com você):");
         ui_log(ui, LV_INFO, "%s", id);
-        ui_status(ui, LV_OK, copy_clipboard(id) == 0 ? "ID copiado para a área de transferência." : "ID mostrado no console.");
+        {
+            int cr = copy_clipboard(id);
+            ui_status(ui, LV_OK, cr == 0 ? "ID copiado para a área de transferência." :
+                                 cr > 0  ? "ID mostrado no console (e enviado à área de transferência do terminal, se ele aceitar)." :
+                                           "ID mostrado no console.");
+        }
     } else if (!strcmp(name, "add")) {
         char *id = next_word(&p);
         char *nick = next_word(&p);

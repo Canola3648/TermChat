@@ -196,7 +196,7 @@ Eventos: `TC_EV_STATUS` (tor iniciando / conectando com % / online / erro), `TC_
 
 - Laço de eventos com `tc_poll`, numa thread só, sem threads obrigatórias. Assim qualquer UI (terminal, GUI, Spartanos) encaixa no próprio laço. A UI de terminal chama `tc_poll(ctx, 30)` e depois lê o teclado.
 - O contato é identificado pelo hex da chave de identidade (`contact_id`); o apelido é só local.
-- **Fase 2 (UIs em outras linguagens):** um modo daemon `termchatd` que expõe a mesma API por socket local com mensagens JSON por linha.
+- **UIs em outros processos:** o `termchatd` (Linux/macOS) expõe a mesma API por socket Unix local com mensagens JSON por linha. Protocolo em [DAEMON.md](DAEMON.md). É por ele que o Lobby usa o TermChat.
 
 ---
 
@@ -242,6 +242,7 @@ Dependências: **libsodium**, **SQLite**. Pré-requisito em tempo de execução:
 4. ✓ Contatos, mensagens, ACK e fila offline.
 5. ✓ API pública + UI de terminal com temas.
 6. Teste real entre dois PCs diferentes pelo Tor (o `tor_smoke` já testa duas instâncias pelo Tor no mesmo PC).
+7. ✓ Linux: compila e passa nos testes (dez/2026); `termchatd` com `test_daemon`.
 
 ---
 

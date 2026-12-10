@@ -12,6 +12,7 @@
 #ifdef _WIN32
 #  include <windows.h>
 #else
+#  include <time.h>
 #  include <unistd.h>
 #endif
 
@@ -337,7 +338,9 @@ static int basecheck(ui_t *ui, const char *tor_hint, chk_item *it, int *n)
     else {
         ADD(CHK_WARN, "Tor NÃO encontrado. Sem ele o TermChat não conecta (só abre o histórico e a fila).");
         ADD(CHK_INFO, "%s", tc_tor_help());
+#ifdef _WIN32
         ADD(CHK_INFO, "Na pasta do TermChat ele fica em tools\\tor\\tor\\tor.exe.");
+#endif
     }
     int themes = file_ok(ui->themes_dir, "fosforo-verde.ini") + file_ok(ui->themes_dir, "ambar.ini") +
                  file_ok(ui->themes_dir, "dos-azul.ini");
@@ -827,6 +830,16 @@ int main(int argc, char **argv)
     snprintf(ui->themes_dir, sizeof ui->themes_dir, "%.1000s\\themes", ed);
 #else
     snprintf(ui->themes_dir, sizeof ui->themes_dir, "%.1000s/themes", ed);
+    {
+        /* Instalado (make install / pacote): bin/termchat e share/termchat/themes. */
+        char probe[1200];
+        snprintf(probe, sizeof probe, "%s/fosforo-verde.ini", ui->themes_dir);
+        if (access(probe, R_OK) != 0) {
+            snprintf(probe, sizeof probe, "%.1000s/../share/termchat/themes/fosforo-verde.ini", ed);
+            if (access(probe, R_OK) == 0)
+                snprintf(ui->themes_dir, sizeof ui->themes_dir, "%.1000s/../share/termchat/themes", ed);
+        }
+    }
 #endif
     theme_load(&ui->th, ui->themes_dir, theme ? theme : "fosforo-verde");
     if (check_only) return basecheck_print(ui, tor);

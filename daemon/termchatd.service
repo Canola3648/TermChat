@@ -1,0 +1,14 @@
+# Serviço de usuário: systemctl --user enable --now termchatd
+# O socket fica em $XDG_RUNTIME_DIR/termchat/termchatd.sock. O cofre continua trancado até um
+# cliente (ex.: o Lobby) mandar "unlock" com a senha.
+[Unit]
+Description=TermChat (núcleo em segundo plano)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/termchatd
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
