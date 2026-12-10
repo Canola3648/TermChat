@@ -120,6 +120,19 @@ int term_key(void)
         int ctrl = (k->dwControlKeyState & (LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED)) != 0;
         int alt = (k->dwControlKeyState & (LEFT_ALT_PRESSED)) != 0;
         int shift = (k->dwControlKeyState & SHIFT_PRESSED) != 0;
+        WCHAR wc = k->uChar.UnicodeChar;
+        /* Caractere imprimível primeiro. Ao colar, alguns terminais mandam o código virtual
+         * igual ao próprio caractere: 'p' (0x70) chegava como VK_F1 e sumia do texto colado. */
+        if (wc >= 0x20 && wc != 0x7F && !(ctrl && !alt)) {
+            if (wc >= 0xD800 && wc <= 0xDBFF) { hi_surrogate = wc; continue; }
+            if (wc >= 0xDC00 && wc <= 0xDFFF) {
+                if (!hi_surrogate) continue;
+                uint32_t cp = 0x10000 + (((uint32_t)hi_surrogate - 0xD800) << 10) + (wc - 0xDC00);
+                hi_surrogate = 0;
+                return (int)cp;
+            }
+            return (int)wc;
+        }
         switch (k->wVirtualKeyCode) {
         case VK_RETURN: return K_ENTER;
         case VK_BACK: return ctrl ? K_CTRL_W : K_BACKSPACE;
@@ -151,17 +164,7 @@ int term_key(void)
             default: break;
             }
         }
-        WCHAR wc = k->uChar.UnicodeChar;
-        if (wc == 0) continue;
-        if (wc >= 0xD800 && wc <= 0xDBFF) { hi_surrogate = wc; continue; }
-        if (wc >= 0xDC00 && wc <= 0xDFFF) {
-            if (!hi_surrogate) continue;
-            uint32_t cp = 0x10000 + (((uint32_t)hi_surrogate - 0xD800) << 10) + (wc - 0xDC00);
-            hi_surrogate = 0;
-            return (int)cp;
-        }
-        if (wc < 0x20) continue;
-        return (int)wc;
+        continue;
     }
 }
 
