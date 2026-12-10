@@ -1,13 +1,64 @@
 # TermChat
 
-Chat 1 para 1 pela rede Tor, cifrado de ponta a ponta, sem servidor, com cara de terminal antigo.
-Cada pessoa tem o próprio endereço `.onion`; o histórico fica só no PC de cada um, dentro de um cofre com senha.
+**End-to-end encrypted 1:1 chat over Tor, with no server, in a retro terminal.**
 
-A especificação completa está em [docs/SPEC.md](docs/SPEC.md).
+Every person gets their own `.onion` address and talks directly to their contacts through the Tor
+network. Messages are encrypted end to end, history lives only on each person's computer inside a
+password-protected vault, and messages to someone who is offline wait in a local queue until both of
+you are online.
 
-## Compilar (Windows)
+[Leia em português](README.pt-BR.md) · [Specification](docs/SPEC.md) · [Daemon protocol](docs/DAEMON.md)
 
-Precisa de GCC MinGW-w64 (ex.: WinLibs), CMake e Ninja. libsodium e SQLite já estão em `third_party/`.
+```
+┌─ TermChat 0.1.0 ──────────────────────────────── profile: personal ─ tor: online ─┐
+│ CONTACTS (2)       │  conversation with alice  ● online                            │
+│                    │ [21:04] alice> hi! did it arrive?                             │
+│ ● alice            │ [21:04] you> loud and clear, over Tor [delivered]             │
+│ ○ bob (1)          │                                                               │
+├────────────────────┴───────────────────────────────────────────────────────────────┤
+│ alice is online.                                                                   │
+│ > _                                                                                │
+└─ Tab chat  Esc console  PgUp/PgDn scroll  /help  Ctrl+Q quit ──────────────────────┘
+```
+
+## Features
+
+- **Peer to peer over Tor.** No server and no accounts: each vault publishes its own onion service, and
+  your ID (`tc1:<onion>:<key>`) is all someone needs to reach you. Your IP address stays hidden.
+- **End-to-end encryption.** Mutual authentication with Ed25519 identity keys, a SIGMA-I handshake over
+  X25519, fresh keys for every connection (forward secrecy) and XChaCha20-Poly1305 frames padded to
+  1024-byte blocks to hide message sizes. Only well-known libsodium constructions.
+- **Encrypted local vault.** The password goes through Argon2id and unlocks a random master key; every
+  record in the SQLite database is encrypted. There is no recovery, by design. `/backup` makes an
+  encrypted copy.
+- **Offline queue.** Write to someone who is offline; it is delivered (and acknowledged) when you both
+  are online.
+- **Several vaults per computer.** Pick one from a list when the app opens, or create a new one with
+  its own name.
+- **Retro terminal UI** with themes (`green-phosphor`, `amber`, `dos-blue`, or your own `.ini`).
+- **English and Portuguese.** The interface follows the system language; change it with `--lang en|pt`
+  or `/lang`.
+- **Core separated from the UI.** `libtermchat` is a small C library with an event loop; the terminal UI
+  is just one client, and `termchatd` exposes the same API to other processes over a local socket.
+
+## Quick start (Windows)
+
+Copy the whole folder to the computer and run `termchat.exe`. It already ships with the official Tor
+Expert Bundle in `tools\tor\`. Step by step: [QUICKSTART.txt](QUICKSTART.txt).
+
+1. Create a vault and a password (there is no password recovery).
+2. Wait for `tor: online` at the top, then type `/id`: your ID is shown and copied.
+3. Send your ID to the other person over a channel you trust. One of you runs `/add <their ID>`;
+   the other one gets the request and runs `/accept`.
+4. Press `Tab` to open the conversation and type. `/verify` shows a safety code to compare.
+
+`/help` (or F1) lists every command. To only check the installation: `termchat --check`.
+
+## Building
+
+### Windows
+
+GCC MinGW-w64 (e.g. WinLibs), CMake and Ninja. libsodium and SQLite are already in `third_party/`.
 
 ```powershell
 cmake -S . -B build -G Ninja
@@ -15,47 +66,57 @@ cmake --build build
 ctest --test-dir build
 ```
 
-O `termchat.exe` é gerado na raiz do projeto, ao lado de `themes\` e `tools\tor\`.
-Para levar a outro PC basta copiar a pasta inteira (veja o [LEIAME.txt](LEIAME.txt)).
+`termchat.exe` is written to the project root, next to `themes\` and `tools\tor\`, so the folder can be
+copied to another computer as is. The Tor Expert Bundle is not in the repository: download it from
+[torproject.org](https://www.torproject.org/download/tor/) and unpack it into `tools\tor\`, or install
+tor anywhere on `PATH`.
 
-## Compilar (Linux, Debian 12/13)
+### Linux (Debian 12/13)
 
 ```sh
 sudo apt install build-essential cmake ninja-build libsodium-dev tor
 cmake -S . -B build -G Ninja
 cmake --build build
 ctest --test-dir build
-sudo cmake --install build --prefix /usr/local   # opcional: termchat no PATH e temas em share/termchat
+sudo cmake --install build --prefix /usr/local   # optional: termchat on PATH, themes in share/termchat
 ```
 
-No Linux o `termchat` também é gerado na raiz do projeto. Os dados ficam em `~/.termchat/<perfil>`.
-O tor do sistema (`/usr/bin/tor`) é achado sozinho; o TermChat sobe uma instância própria, separada do
-serviço `tor` do sistema. O `/id` copia com `wl-copy`, `xclip` ou `xsel`; sem eles, usa a sequência OSC 52 do terminal.
+On Linux the data lives in `~/.termchat/<profile>`. The system tor (`/usr/bin/tor`) is found
+automatically; TermChat starts its own tor instance, separate from the system `tor` service. `/id` copies
+with `wl-copy`, `xclip` or `xsel`, or falls back to the terminal's OSC 52 sequence.
 
-## Rodar
+## Finding tor
 
-O TermChat precisa do **tor**. Ele procura nesta ordem: `--tor <caminho>`, o caminho salvo com `/tor`,
-a variável `TERMCHAT_TOR`, o `PATH` e `tools\tor\tor\tor.exe` ao lado do programa (já incluso nesta pasta).
-Ao abrir, uma verificação inicial avisa se faltar o tor, os temas ou permissão na pasta de dados.
+TermChat needs **tor**. It looks, in this order, at `--tor <path>`, the path saved with `/tor`, the
+`TERMCHAT_TOR` variable, `PATH`, and `tools/tor/tor/tor(.exe)` next to the program.
 
-```powershell
-.\termchat.exe
-.\termchat.exe --perfil trabalho --tema ambar
-.\termchat.exe --verificar
+## Command line
+
+```
+termchat [--profile <name>] [--data <dir>] [--theme <name>] [--lang en|pt] [--tor <path>]
+         [--restore <file>] [--check] [--script <file>]
 ```
 
-Na primeira vez ele cria o cofre (a senha não tem recuperação). Depois:
+The Portuguese option and command names from earlier versions (`--perfil`, `/aceitar`, ...) still work.
 
-1. `/id` mostra e copia o seu ID (`tc1:...`). Mande para quem vai falar com você.
-2. `/add <id da pessoa> <apelido>` pede para adicionar. Ela vê o pedido e usa `/aceitar`.
-3. `Tab` abre a conversa. Mensagens para quem está offline ficam na fila e saem quando os dois estiverem online.
-4. `/verificar` mostra um código para vocês conferirem por outro canal.
+## Tests
 
-`/ajuda` lista todos os comandos. `/backup <arquivo>` guarda uma cópia do cofre; `--restaurar <arquivo>` devolve.
+- `test_store`: vault, password, backup, and that nothing is readable on disk.
+- `test_proto`: handshake (swapped identity, tampering) and padded frames.
+- `test_e2e`: three instances on one machine talking over local TCP (request, acceptance, offline
+  queue, rejection, fake identity).
+- `test_daemon` (Linux/macOS): two `termchatd` instances over the JSON protocol.
+- `tor_smoke` (manual, needs internet): two instances talking for real over the Tor network.
 
-## Testes
+## Security notes
 
-- `test_store`: cofre, senha, backup, e que nada fica legível no disco.
-- `test_proto`: handshake (identidade trocada, adulteração) e quadros com preenchimento.
-- `test_e2e`: três instâncias no mesmo PC falando direto por TCP local (pedido, aceite, fila offline, recusa, identidade falsa).
-- `tor_smoke` (manual, precisa de internet): duas instâncias conversando de verdade pela rede Tor.
+TermChat protects message content and your IP address from the network, and the history from anyone who
+copies your files without the password. It does not protect against a compromised computer, a contact
+who leaks the conversation, or someone who already knows your ID noticing when you are online. See the
+threat model in [docs/SPEC.md](docs/SPEC.md). The code has not been audited yet.
+
+## License
+
+TermChat is free software under the [GNU General Public License v3.0 or later](LICENSE).
+Bundled third-party code keeps its own license: libsodium (ISC) and SQLite (public domain) in
+`third_party/`, and the Tor Expert Bundle in `tools/tor/` (see `tools/tor/licenses/`).

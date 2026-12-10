@@ -1,174 +1,232 @@
-# TermChat: especificação e arquitetura (v0.3)
+# TermChat: specification and architecture (v0.4)
 
-> v0.3 (06/12/2026): decisões em aberto fechadas, cofre local com senha, perfis e backup, handshake definido e UI sem curses. A implementação de referência está neste repositório (`core/`, `ui/terminal/`).
+> v0.4 (2026-12-10): the project is now officially in English, with a Portuguese (Brazil) interface;
+> GPL-3.0 license. v0.3 (2026-12-06): open decisions closed, password-protected local vault, profiles
+> and backup, handshake defined, UI without curses. The reference implementation lives in this
+> repository (`core/`, `ui/terminal/`, `daemon/`).
 
-
-Chat **1 para 1**, via **Tor**, com **criptografia de ponta a ponta**, **sem servidor** e com histórico salvo **só no PC de cada usuário**. Escrito em **C**, multiplataforma (Linux, Windows, macOS). Primeira interface: terminal retrô. Interfaces personalizadas podem ser trocadas.
-
----
-
-## 1. Objetivos e não objetivos
-
-**Objetivos**
-- Conversa direta entre dois PCs, cada um com seu próprio endereço `.onion`.
-- Ninguém além dos dois participantes lê as mensagens (nem o Tor, nem a rede).
-- Mensagens para um contato offline ficam na fila local e são entregues quando os dois estiverem online.
-- Núcleo independente da interface: qualquer pessoa pode escrever outra UI.
-
-**Não objetivos (por enquanto)**
-- Grupos, chamadas de voz/vídeo, envio de arquivos grandes.
-- Sincronizar o mesmo usuário em vários dispositivos.
-- Servidor de retransmissão ("caixa postal") para mensagens offline.
+**1:1** chat over **Tor**, with **end-to-end encryption**, **no server**, and history stored **only on
+each user's computer**. Written in **C**, cross-platform (Linux, Windows, macOS). First interface: a
+retro terminal. Custom interfaces can be plugged in.
 
 ---
 
-## 2. Modelo de ameaça
+## 1. Goals and non-goals
 
-| Protege contra | Não protege contra |
+**Goals**
+- Direct conversation between two computers, each with its own `.onion` address.
+- Nobody but the two participants can read the messages (neither Tor nor the network).
+- Messages to an offline contact wait in a local queue and are delivered when both are online.
+- A core that is independent from the interface: anyone can write another UI.
+
+**Non-goals (for now)**
+- Groups, voice/video calls, large file transfers.
+- Syncing the same user across several devices.
+- A relay ("mailbox") server for offline messages.
+
+---
+
+## 2. Threat model
+
+| Protects against | Does not protect against |
 |---|---|
-| Provedor de internet / rede vendo com quem você fala ou o conteúdo | PC de um dos lados comprometido (malware, keylogger) |
-| Descobrir o IP real de qualquer participante | O próprio contato decidir vazar a conversa |
-| Ler mensagens copiadas do disco sem a senha | Alguém que já conhece seu `.onion` ver **quando** você está online |
-| Alguém se passar por um contato (autenticação mútua por chave) | Ataques globais de correlação de tráfego contra o Tor |
-| Ler conversas antigas se uma chave de sessão vazar (sigilo futuro por sessão) | Senha local fraca |
+| The ISP / network seeing who you talk to or the content | A compromised computer on either side (malware, keylogger) |
+| Finding out any participant's real IP address | The contact deciding to leak the conversation |
+| Reading messages copied from the disk without the password | Someone who already knows your `.onion` seeing **when** you are online |
+| Someone impersonating a contact (mutual key authentication) | Global traffic-correlation attacks against Tor |
+| Reading old conversations if a session key leaks (per-session forward secrecy) | A weak local password |
 
-Consequência prática: o endereço do usuário deve ser compartilhado só com quem ele quer que fale com ele.
+Practical consequence: a user's address should only be shared with people they want to hear from.
 
 ---
 
-## 3. Visão geral da arquitetura
+## 3. Architecture overview
 
 ```
 +---------------------------+      +---------------------------+
-|  UI (terminal, Spartanos, |      |  UI personalizada         |
-|  outra...)                |      |  (qualquer linguagem)     |
+|  UI (terminal, Spartanos, |      |  custom UI                |
+|  other...)                |      |  (any language)           |
 +-------------+-------------+      +-------------+-------------+
-              | API C (libtermchat.h)            | IPC local (fase 2)
+              | C API (libtermchat.h)            | local IPC (termchatd)
 +-------------v----------------------------------v-------------+
-|                     libtermchat (núcleo)                     |
-|  contatos | sessões | fila de saída | criptografia | storage |
+|                      libtermchat (core)                      |
+|  contacts | sessions | outbox | cryptography | storage       |
 +-------------+-----------------------------------+------------+
-              | porta de controle + SOCKS5        | arquivo cifrado
+              | control port + SOCKS5             | encrypted file
         +-----v------+                      +-----v------+
-        |  tor       |  <== rede Tor ==>    |  disco     |
+        |  tor       |  <== Tor network ==> |  disk      |
         +------------+                      +------------+
 ```
 
-- **libtermchat**: biblioteca C, sem nenhum código de tela.
-- **tor**: o executável oficial, **já instalado no sistema do usuário** (pré-requisito, para o app ficar leve). O app inicia e controla esse `tor`; não reimplementamos nem distribuímos Tor.
-- **UI**: usa a API pública do núcleo e só desenha e lê teclado.
+- **libtermchat**: a C library with no screen code at all.
+- **tor**: the official executable, **installed on the user's system** or shipped next to the program
+  (`tools/tor/`). The app starts and controls that `tor`; we do not reimplement Tor.
+- **UI**: uses the core's public API and only draws and reads the keyboard.
 
 ---
 
-## 4. Identidade e contatos
+## 4. Identity and contacts
 
-Cada usuário tem:
-- **Chave de identidade** Ed25519 (libsodium), gerada na primeira execução.
-- **Serviço onion v3** permanente, criado via `ADD_ONION` na porta de controle do Tor. A chave do onion fica guardada no armazenamento cifrado e é reusada a cada início.
+Each user has:
+- An Ed25519 **identity key** (libsodium), generated on first run.
+- A permanent **v3 onion service**, created with `ADD_ONION` on Tor's control port. The onion key is
+  kept in the encrypted storage and reused on every start.
 
-**ID do TermChat** (o que você passa para a outra pessoa):
+**TermChat ID** (what you give to the other person, 113 characters):
 ```
-tc1:<endereço-onion-56-chars>:<chave-identidade-base32>
+tc1:<56-char-onion-address>:<base32-identity-key>
 ```
-Exemplo de uso na UI: `/add tc1:abcd...xyz:MFRGG...`
+Example in the UI: `/add tc1:abcd...xyz:mfrgg...`
 
-**Adicionar contato**
-1. A digita o ID de B e um apelido local. B fica como "pendente (enviado)" em A.
-2. Quando os dois estão online, A conecta no onion de B e envia `CONTACT_REQ`.
-3. B vê o pedido na UI (com o ID de A) e aceita ou recusa.
-4. Aceito: os dois passam a ser contatos. Recusado ou ignorado: A não fica sabendo de nada além de "pendente".
-5. Conexões de quem não é contato só podem mandar `CONTACT_REQ`; qualquer outra coisa derruba a conexão. Limite de pedidos por hora para evitar spam.
+**Adding a contact**
+1. A types B's ID and, optionally, a local nickname. B shows up as "request sent" on A's side.
+2. When both are online, A connects to B's onion and sends `CONTACT_REQ`.
+3. B sees the request in the UI (with A's ID) and accepts or rejects it.
+4. Accepted: both become contacts. Rejected or ignored: A learns nothing beyond "pending".
+5. Connections from non-contacts may only send `CONTACT_REQ`; anything else drops the connection.
+   Requests are rate-limited per hour to prevent spam.
 
-Verificação opcional: a UI mostra um **código de segurança** curto (hash das duas chaves de identidade) para os dois conferirem por outro canal.
+Optional verification: the UI shows a short **safety code** (a hash of both identity keys) for both
+sides to compare over another channel.
 
 ---
 
-## 5. Rede e Tor
+## 5. Network and Tor
 
-- Na inicialização o app procura o `tor` nesta ordem: `--tor <caminho>`, configuração `/tor` salva no cofre, variável `TERMCHAT_TOR`, `PATH`, e por fim uma pasta `tools/tor/` ao lado do programa (instalação portátil). Se não encontrar, mostra instruções de instalação por sistema e fica em modo offline: dá para ler o histórico e escrever, e as mensagens ficam na fila.
-- O app inicia o `tor` com `DataDirectory` próprio (`<perfil>/tor`), `ControlPort auto` e `SocksPort auto` em localhost, autenticação por cookie e `TAKEOWNERSHIP` (se o TermChat fechar ou travar, o tor encerra junto).
-- Publica o onion: na primeira vez `ADD_ONION NEW:ED25519-V3`, e a chave devolvida vai para o cofre; depois `ADD_ONION ED25519-V3:<chave> Flags=DiscardPK Port=7777,127.0.0.1:<porta-local>`. O onion vive enquanto a conexão de controle estiver aberta.
-- Conexão de saída para um contato: SOCKS5 para `<onion>.onion:7777`.
-- Uma conexão por par de contatos. Se os dois conectarem ao mesmo tempo, fica a iniciada pelo lado com a chave de identidade menor (regra determinística).
-- **Reconexão**: enquanto o app está aberto, tenta conectar em cada contato com fila pendente ou status desconhecido, com espera crescente (30 s, 1 min, 2 min... até 15 min). Ao receber conexão de um contato, a fila dele é enviada na hora.
-- Camada de sockets fina para esconder diferenças entre POSIX e Winsock.
+- On startup the app looks for `tor` in this order: `--tor <path>`, the `/tor` setting saved in the
+  vault, the `TERMCHAT_TOR` variable, `PATH`, and finally a `tools/tor/` folder next to the program
+  (portable install). If none is found it shows per-system install instructions and stays offline:
+  the history can be read and messages can be written, and they wait in the queue.
+- The app starts `tor` with its own `DataDirectory` (`<profile>/tor`), `ControlPort auto` and
+  `SocksPort auto` on localhost, cookie authentication and `TAKEOWNERSHIP` (if TermChat exits or
+  crashes, tor exits with it).
+- Publishing the onion: the first time `ADD_ONION NEW:ED25519-V3`, and the returned key goes into the
+  vault; afterwards `ADD_ONION ED25519-V3:<key> Flags=DiscardPK Port=7777,127.0.0.1:<local-port>`.
+  The onion lives as long as the control connection is open.
+- Outgoing connection to a contact: SOCKS5 to `<onion>.onion:7777`.
+- One connection per pair of contacts. If both connect at the same time, the one started by the side
+  with the smaller identity key wins (a deterministic rule).
+- **Reconnection**: while the app is open it tries to connect to every contact with a pending queue or
+  an unknown status, with growing delays (30 s, 1 min, 2 min... up to 15 min). When a contact connects,
+  their queue is sent immediately.
+- A thin socket layer hides the differences between POSIX and Winsock.
 
 ---
 
-## 6. Protocolo entre dois pares
+## 6. Peer-to-peer protocol
 
-### 6.1 Quadros
-Cada quadro no fio: `[tamanho: u16 big-endian][dados cifrados]`.
-Depois do handshake, o conteúdo cifrado de cada quadro ocupa sempre um múltiplo de **1024 bytes** (o texto real vai com um prefixo de tamanho e zeros de preenchimento), para esconder o tamanho das mensagens. Durante o handshake os quadros têm tamanho fixo.
+### 6.1 Frames
+Each frame on the wire: `[length: u16 big-endian][encrypted data]`.
+After the handshake the encrypted content of every frame is always a multiple of **1024 bytes** (the
+real text carries a length prefix and zero padding) to hide message sizes. During the handshake frames
+have a fixed size.
 
-### 6.2 Handshake (autenticação mútua + chave de sessão)
-**Decidido:** handshake próprio sobre libsodium, no modelo **SIGMA-I** (o mesmo usado no IKEv2), com a mesma troca de três mensagens do Noise XX. Nada de criptografia inventada: só X25519, Ed25519, BLAKE2b e XChaCha20-Poly1305. Sem dependência extra (Noise-C descartado para manter o build simples em Windows).
+### 6.2 Handshake (mutual authentication + session key)
+**Decided:** a handshake on top of libsodium following **SIGMA-I** (the model used by IKEv2), with the
+same three-message pattern as Noise XX. No home-made cryptography: only X25519, Ed25519, BLAKE2b and
+XChaCha20-Poly1305. No extra dependency (Noise-C was dropped to keep the Windows build simple).
 
 ```
-1. I -> R : versão | e_i
-2. R -> I : e_r | AEAD_r2i( id_r | Assin_r("TC1-R" | h | id_r) )
-3. I -> R : AEAD_i2r( id_i | Assin_i("TC1-I" | h | id_i) )
-   h = BLAKE2b("TermChat-hs-v1" | versão | e_i | e_r)
+1. I -> R : version | e_i
+2. R -> I : e_r | AEAD_r2i( id_r | Sig_r("TC1-R" | h | id_r) )
+3. I -> R : AEAD_i2r( id_i | Sig_i("TC1-I" | h | id_i) )
+   h = BLAKE2b("TermChat-hs-v1" | version | e_i | e_r)
 ```
-- As chaves AEAD do handshake saem do `crypto_kx` (X25519 + BLAKE2b) entre as chaves efêmeras. Só quem fez a troca DH abre ou produz as identidades, o que faz o papel do MAC do SIGMA e impede que alguém no meio troque a identidade.
-- Cada lado assina a transcrição com a sua chave Ed25519 de longo prazo: autenticação mútua. O iniciador confere se a identidade bate com o contato que ele chamou **antes** de revelar a dele. O respondedor procura a identidade na lista de contatos (desconhecida = só `CONTACT_REQ`).
-- Chaves de transporte = BLAKE2b(saída do kx, "TC1-transport" | h | id_r | id_i). Efêmeras novas a cada conexão: **sigilo futuro por sessão**.
-- Transporte: `crypto_secretstream_xchacha20poly1305`, um fluxo por sentido, com rekey a cada 128 quadros. Qualquer quadro adulterado derruba a conexão.
-- Testado em `tests/test_proto.c` (caminho feliz, identidade trocada e adulteração em cada mensagem).
+- The handshake AEAD keys come from `crypto_kx` (X25519 + BLAKE2b) between the ephemeral keys. Only
+  whoever did the DH exchange can open or produce the identities, which plays the role of the SIGMA MAC
+  and prevents a man in the middle from swapping identities.
+- Each side signs the transcript with its long-term Ed25519 key: mutual authentication. The initiator
+  checks that the identity matches the contact it called **before** revealing its own. The responder
+  looks the identity up in its contact list (unknown = `CONTACT_REQ` only).
+- Transport keys = BLAKE2b(kx output, "TC1-transport" | h | id_r | id_i). Fresh ephemerals on every
+  connection: **per-session forward secrecy**.
+- Transport: `crypto_secretstream_xchacha20poly1305`, one stream per direction, rekeyed every 128
+  frames. Any tampered frame drops the connection.
+- Tested in `tests/test_proto.c` (happy path, swapped identity and tampering on every message).
 
-### 6.3 Mensagens (dentro da sessão)
-| Tipo | Conteúdo |
+### 6.3 Messages (inside the session)
+| Type | Content |
 |---|---|
-| `CONTACT_REQ` | endereço onion do remetente, apelido sugerido, recado curto opcional |
-| `CONTACT_ACCEPT` | vazio (mandado a cada conexão entre contatos; é idempotente) |
-| `CONTACT_REJECT` | reservado: na prática quem recusa não manda nada, e o outro só vê "pendente" |
-| `MSG` | id (128 bits aleatório), horário do remetente, texto UTF-8 (máx. 4 KB) |
-| `ACK` | id da mensagem recebida e salva |
-| `PING` / `PONG` | manter conexão viva |
-| `BYE` | fechamento limpo |
+| `CONTACT_REQ` | sender's onion address, suggested nickname, optional short note |
+| `CONTACT_ACCEPT` | empty (sent on every connection between contacts; idempotent) |
+| `CONTACT_REJECT` | reserved: in practice whoever rejects sends nothing, and the other side only sees "pending" |
+| `MSG` | id (random 128 bits), sender's time, UTF-8 text (max. 4 KB) |
+| `ACK` | id of the message received and stored |
+| `PING` / `PONG` | keep the connection alive |
+| `BYE` | clean close |
 
-Entrega: o remetente só apaga da fila de saída quando recebe o `ACK`. O receptor ignora `id` repetido (sem duplicar se reenviar).
+Delivery: the sender only removes a message from the outbox when it gets the `ACK`. The receiver
+ignores a repeated `id` (no duplicates on resend).
 
-Se os dois se adicionam ao mesmo tempo, o `CONTACT_REQ` de um chega para quem já está "pedido enviado" e os dois viram contato direto. Quem recusa um pedido fica com a identidade bloqueada: pedidos novos dela são ignorados sem resposta.
-
----
-
-## 7. Fila offline
-
-- `/msg` para contato offline grava a mensagem na **fila de saída** cifrada, status "na fila".
-- Quando a conexão abre: envia a fila em ordem, status vira "enviado" e, com o `ACK`, "entregue".
-- Exibição na UI: `[fila]`, `[enviado]`, `[entregue]`.
-- Mensagens na fila sobrevivem a fechar o app.
-- **Decidido: sem expiração.** A mensagem fica na fila até ser entregue ou até o usuário apagar a conversa ou o contato. Dá para escrever para quem ainda não aceitou o pedido: sai quando aceitar.
-- Tentativas de conexão: 30 s, 1 min, 2 min... até 15 min, para cada contato aceito ou com pedido pendente. Mandar uma mensagem nova tenta na hora.
+If both add each other at the same time, one side's `CONTACT_REQ` reaches a side that is already in
+"request sent" and both become contacts right away. Whoever rejects a request blocks that identity:
+new requests from it are ignored without an answer.
 
 ---
 
-## 8. Armazenamento local, cofre e perfis
+## 7. Offline queue
 
-**Login = cofre local.** Não existe conta nem servidor: "entrar" é destrancar os arquivos deste PC.
-
-- Pasta por perfil: `%APPDATA%\\TermChat\\<perfil>\\` (Windows) e `~/.termchat/<perfil>/` (Linux/macOS). Perfil padrão: `padrao`. `termchat --perfil trabalho` usa outra identidade, outros contatos e outro cofre. `--dados <pasta>` aponta uma pasta qualquer (ex.: pendrive).
-- **Escolha do cofre ao abrir:** sem `--perfil`, o app lista os cofres existentes neste PC (setas ou digitando o nome) e oferece "+ criar novo cofre", em que a pessoa dá o nome do cofre. Só depois pede a senha (Esc volta para a lista). A lista mostra os nomes dos cofres a quem abrir o app; o conteúdo continua protegido pela senha (aceito pelo usuário). `--perfil nome` abre direto.
-- **Senha obrigatória** (decidido), mínimo de 8 caracteres. Na primeira execução o app cria o cofre e pede a senha duas vezes.
-- `vault.tcv`: uma **chave mestra** aleatória de 256 bits, embrulhada (XChaCha20-Poly1305) por uma chave derivada da senha com **Argon2id** (`crypto_pwhash`, nível MODERATE: 256 MB, 3 passadas). Trocar a senha (`/senha`) só reembrulha a chave mestra; os dados não são recifrados.
-- **Sem recuperação.** Se a senha for esquecida, os dados ficam ilegíveis. O app avisa isso ao criar o cofre.
-- `termchat.db`: **SQLite** (amálgama embutido). Cada registro é cifrado com XChaCha20-Poly1305 por uma subchave da chave mestra, com dados associados que prendem o registro à tabela e à chave dele (não dá para trocar registros de lugar). As chaves de busca são hashes BLAKE2b com chave (índice cego). Sem a senha, o arquivo não revela conteúdo, apelidos nem a lista de contatos (vê-se só quantos registros existem). `secure_delete` ligado.
-- Tabelas: `kv` (identidade, chave do onion, configurações), `contacts`, `messages` (a fila de saída são as mensagens enviadas com estado "na fila" ou "enviado").
-- **Backup:** `/backup <arquivo>` gera um arquivo único com o cofre e o banco, ainda cifrados pela senha atual. `termchat --restaurar <arquivo> [--perfil nome]` restaura num perfil vazio. Restaurar o mesmo backup em dois PCs ao mesmo tempo não é suportado (mesma identidade em dois lugares).
-- Opções: apagar conversa (`/limpar`), apagar contato (`/remover`), histórico efêmero por contato (`/efemero on`: a conversa é apagada ao abrir e ao fechar o app; o que ainda está na fila é mantido).
-- Testado em `tests/test_store.c` (senha errada, troca de senha, backup e restauração, e conferência de que nenhum texto aparece em claro no arquivo).
+- A message to an offline contact is stored in the encrypted **outbox** with the "queued" state.
+- When the connection opens, the queue is sent in order; the state becomes "sent" and, with the `ACK`,
+  "delivered".
+- In the UI: `[queued]`, `[sent]`, `[delivered]`.
+- Queued messages survive closing the app.
+- **Decided: no expiry.** A message stays in the queue until it is delivered or the user deletes the
+  conversation or the contact. You can write to someone who has not accepted the request yet: it goes
+  out once they accept.
+- Connection attempts: 30 s, 1 min, 2 min... up to 15 min, for every accepted contact or pending
+  request. Sending a new message tries right away.
 
 ---
 
-## 9. API do núcleo para UIs
+## 8. Local storage, vault and profiles
 
-A UI nunca fala com rede, Tor ou disco. Ela só chama a API e reage a eventos. A API completa e comentada está em [`include/libtermchat.h`](../include/libtermchat.h). Resumo:
+**Logging in = unlocking the local vault.** There is no account and no server: "logging in" means
+unlocking the files on this computer.
+
+- One folder per profile: `%APPDATA%\TermChat\<profile>\` (Windows) and `~/.termchat/<profile>/`
+  (Linux/macOS). `--profile work` opens another identity, other contacts and another vault directly.
+  `--data <dir>` points to any folder (e.g. a USB stick).
+- **Choosing the vault on startup:** without `--profile`, the app lists the vaults on this computer
+  (arrow keys or typing the name) and offers "+ create a new vault", where the user names the vault.
+  Only then does it ask for the password (Esc goes back to the list). The list shows vault names to
+  whoever opens the app; the content stays protected by the password (accepted by the user).
+- **Mandatory password** (decided), at least 8 characters. When a vault is created the app asks for the
+  password twice.
+- `vault.tcv`: a random 256-bit **master key**, wrapped (XChaCha20-Poly1305) by a key derived from the
+  password with **Argon2id** (`crypto_pwhash`, MODERATE level: 256 MB, 3 passes). Changing the password
+  (`/password`) only rewraps the master key; the data is not re-encrypted.
+- **No recovery.** If the password is forgotten, the data is unreadable. The app says so when creating
+  the vault.
+- `termchat.db`: **SQLite** (bundled amalgamation). Every record is encrypted with XChaCha20-Poly1305
+  under a subkey of the master key, with associated data that binds the record to its table and key
+  (records cannot be swapped around). Lookup keys are keyed BLAKE2b hashes (blind index). Without the
+  password the file reveals neither content, nicknames nor the contact list (only how many records
+  exist). `secure_delete` is on.
+- Tables: `kv` (identity, onion key, settings), `contacts`, `messages` (the outbox is the sent messages
+  in the "queued" or "sent" state).
+- **Backup:** `/backup <file>` writes a single file with the vault and the database, still encrypted
+  with the current password. `termchat --restore <file> [--profile name]` restores it into an empty
+  profile. Restoring the same backup on two computers at the same time is not supported (the same
+  identity in two places).
+- Options: delete a conversation (`/clear`), delete a contact (`/remove`), ephemeral history per
+  contact (`/ephemeral on`: the conversation is deleted when the app opens and closes; anything still
+  queued is kept).
+- Tested in `tests/test_store.c` (wrong password, password change, backup and restore, and a check that
+  no text appears in clear in the file).
+
+---
+
+## 9. Core API for UIs
+
+The UI never touches the network, Tor or the disk. It only calls the API and reacts to events. The
+full, commented API is in [`include/libtermchat.h`](../include/libtermchat.h). Summary:
 
 ```c
-/* cofre e perfis */
+/* vault and profiles */
 int  tc_default_data_dir(const char *profile, char *out, size_t outlen);
 int  tc_vault_exists(const char *data_dir);
+int  tc_profiles_list(char names[][TC_PROFILE_MAX], int max);
 int  tc_vault_create(const char *data_dir, const char *password);
 int  tc_restore(const char *backup_file, const char *data_dir);
 int  tc_open(tc_ctx **out, const char *data_dir, const char *password);
@@ -176,84 +234,121 @@ void tc_close(tc_ctx *ctx);
 int  tc_change_password(tc_ctx *ctx, const char *old_pw, const char *new_pw);
 int  tc_backup(tc_ctx *ctx, const char *dest_file);
 
-/* rede */
-int  tc_start(tc_ctx *ctx, tc_event_cb cb, void *user);  /* sobe o tor e publica o onion */
-int  tc_poll(tc_ctx *ctx, int timeout_ms);                /* roda o laço de eventos */
-const char *tc_my_id(tc_ctx *ctx);                        /* "tc1:<onion>:<chave>" */
+/* network */
+int  tc_start(tc_ctx *ctx, tc_event_cb cb, void *user);  /* starts tor and publishes the onion */
+int  tc_poll(tc_ctx *ctx, int timeout_ms);                /* runs the event loop */
+const char *tc_my_id(tc_ctx *ctx);                        /* "tc1:<onion>:<key>" */
 
-/* contatos */
+/* contacts */
 int  tc_contact_add(tc_ctx *ctx, const char *tc_id, const char *nickname, const char *note);
 int  tc_contact_accept / tc_contact_reject / tc_contact_remove(tc_ctx *ctx, const char *contact_id);
 int  tc_contact_rename, tc_contact_set_ephemeral, tc_contacts_list, tc_contact_find, tc_safety_code;
 
-/* mensagens */
+/* messages */
 int  tc_send(tc_ctx *ctx, const char *contact_id, const char *text, char out_msg_id[33]);
 int  tc_history(tc_ctx *ctx, const char *contact_id, tc_message *out, int max);
 int  tc_history_clear(tc_ctx *ctx, const char *contact_id);
 ```
 
-Eventos: `TC_EV_STATUS` (tor iniciando / conectando com % / online / erro), `TC_EV_CONTACT_ONLINE`, `TC_EV_CONTACT_OFFLINE`, `TC_EV_CONTACT_REQUEST`, `TC_EV_CONTACT_UPDATED`, `TC_EV_MESSAGE`, `TC_EV_MESSAGE_STATE` (fila → enviado → entregue) e `TC_EV_LOG`.
+Events: `TC_EV_STATUS` (tor starting / connecting with % / online / error), `TC_EV_CONTACT_ONLINE`,
+`TC_EV_CONTACT_OFFLINE`, `TC_EV_CONTACT_REQUEST`, `TC_EV_CONTACT_UPDATED`, `TC_EV_MESSAGE`,
+`TC_EV_MESSAGE_STATE` (queued → sent → delivered) and `TC_EV_LOG`.
 
-- Laço de eventos com `tc_poll`, numa thread só, sem threads obrigatórias. Assim qualquer UI (terminal, GUI, Spartanos) encaixa no próprio laço. A UI de terminal chama `tc_poll(ctx, 30)` e depois lê o teclado.
-- O contato é identificado pelo hex da chave de identidade (`contact_id`); o apelido é só local.
-- **UIs em outros processos:** o `termchatd` (Linux/macOS) expõe a mesma API por socket Unix local com mensagens JSON por linha. Protocolo em [DAEMON.md](DAEMON.md). É por ele que o Lobby usa o TermChat.
-
----
-
-## 10. UI de terminal (referência)
-
-- **Decidido:** sem ncurses/PDCurses. Uma camada própria e pequena (`ui/terminal/term.c`) usa códigos ANSI/VT com cor de 24 bits e leitura crua do teclado. Funciona no console do Windows 10/11, no Windows Terminal, e em terminais Linux/macOS, sem dependência extra.
-- Tela de entrada: cria o cofre (senha duas vezes, com o aviso de que não há recuperação) ou pede a senha (5 tentativas).
-- Layout: borda com título, perfil e estado do Tor; contatos à esquerda (`●` online, `○` offline, `?` pendente, `(n)` não lidas); conversa ou console à direita; linha de status; linha de comando embaixo.
-- Mensagens enviadas mostram `[fila]`, `[enviado]` ou `[entregue]`.
-- Teclas: `Enter` envia, `Tab`/`Shift+Tab` troca de conversa, `Esc` volta ao console, `PgUp`/`PgDn` rolam, `↑`/`↓` repetem comandos, `F1` ajuda, `Ctrl+Q` sai.
-- Comandos (em português, com os nomes em inglês da v0.2 como sinônimos): `/id` (mostra e copia), `/add <id> <apelido> [recado]`, `/aceitar`, `/recusar`, `/chat <apelido>`, `/contatos`, `/verificar`, `/limpar`, `/efemero on|off`, `/renomear`, `/remover`, `/apelido <nome>`, `/tema [nome]`, `/senha`, `/backup <arquivo>`, `/tor <caminho>`, `/sair`.
-- **Temas** em `themes/*.ini` (cores `#RRGGBB`, os 10 caracteres de borda e as linhas do cabeçalho ASCII). Vêm `fosforo-verde`, `ambar` e `dos-azul`, também embutidos no programa caso a pasta suma. O tema escolhido fica salvo no cofre.
-- **Verificação inicial:** ao abrir, confere se acha o tor, os temas e se consegue gravar na pasta de dados; se faltar algo, mostra o quê e como resolver antes do login. `termchat --verificar` só imprime o relatório.
-- A UI de terminal é o exemplo oficial de como usar a API.
+- Event loop with `tc_poll`, on a single thread, with no mandatory threads. That way any UI (terminal,
+  GUI, Spartanos) fits into its own loop. The terminal UI calls `tc_poll(ctx, 30)` and then reads the
+  keyboard.
+- A contact is identified by the hex of its identity key (`contact_id`); the nickname is only local.
+- The core speaks English (`tc_strerror`, event texts); UIs translate them if they want.
+- **UIs in other processes:** `termchatd` (Linux/macOS) exposes the same API over a local Unix socket
+  with one JSON message per line. Protocol in [DAEMON.md](DAEMON.md). This is how the Lobby uses
+  TermChat.
 
 ---
 
-## 11. Estrutura do projeto
+## 10. Terminal UI (reference)
+
+- **Decided:** no ncurses/PDCurses. A small layer of its own (`ui/terminal/term.c`) uses ANSI/VT codes
+  with 24-bit color and raw keyboard input. It works in the Windows 10/11 console, Windows Terminal,
+  and Linux/macOS terminals, with no extra dependency.
+- **Languages:** English is the source language; every string goes through `_()` and
+  `ui/terminal/i18n.c` holds the Portuguese (Brazil) translation. The language follows the system
+  (Windows UI language, or `LC_ALL`/`LC_MESSAGES`/`LANG`), and can be set with `--lang en|pt` or
+  `/lang en|pt` (saved in the vault).
+- Startup: vault list, then the login screen, which creates the vault (password twice, with the
+  no-recovery warning) or asks for the password (5 attempts).
+- Layout: a border with the title, profile and Tor status; contacts on the left (`●` online, `○`
+  offline, `?` pending, `(n)` unread); conversation or console on the right; a status line; the command
+  line at the bottom.
+- Sent messages show `[queued]`, `[sent]` or `[delivered]`.
+- Keys: `Enter` sends, `Tab`/`Shift+Tab` switch conversation, `Esc` goes back to the console,
+  `PgUp`/`PgDn` scroll, `↑`/`↓` recall commands, `F1` help, `Ctrl+V`/`Shift+Insert` paste, `Ctrl+Q`
+  quits.
+- Commands: `/id` (shows and copies), `/add <id> [nick] [note]`, `/accept`, `/reject`, `/chat <nick>`,
+  `/contacts`, `/verify`, `/clear`, `/ephemeral on|off`, `/rename`, `/remove`, `/nick <name>`,
+  `/theme [name]`, `/lang en|pt`, `/password`, `/backup <file>`, `/tor <path>`, `/quit`. The
+  Portuguese names from earlier versions (`/aceitar`, `/contatos`, ...) are still accepted.
+- **Themes** in `themes/*.ini` (`#RRGGBB` colors, the 10 border characters and the lines of the ASCII
+  header). `green-phosphor`, `amber` and `dos-blue` ship with it and are also built into the program in
+  case the folder is missing. The chosen theme is saved in the vault. The old names (`fosforo-verde`,
+  `ambar`, `dos-azul`) and the Portuguese `.ini` keys still work.
+- **Startup check:** on launch it checks that tor is found, the themes are there and the data folder is
+  writable; if something is missing it says what and how to fix it before the login. `termchat --check`
+  only prints the report.
+- **Script mode** (`--script <file>`): the app types the file's lines by itself, for demos and tests.
+- The terminal UI is the official example of how to use the API.
+
+---
+
+## 11. Project layout
 
 ```
 TermChat/
   CMakeLists.txt
-  docs/SPEC.md
-  include/libtermchat.h      API pública
+  LICENSE                    GPL-3.0
+  README.md, README.pt-BR.md
+  QUICKSTART.txt, QUICKSTART.pt-BR.txt
+  docs/SPEC.md, docs/DAEMON.md
+  include/libtermchat.h      public API
   core/                      libtermchat: util, sock, store, proto, tor, api (+ compat.c)
-  ui/terminal/               main, term, view, commands, theme
-  themes/                    temas .ini (lidos ao lado do termchat.exe)
-  termchat.exe               gerado pelo build na raiz: copiar a pasta = levar o app
-  tests/                     test_store, test_proto, test_e2e (ctest) e tor_smoke (manual)
-  third_party/               libsodium (pré-compilado MinGW) e sqlite (amálgama), conferidos
-  tools/tor/                 tor.exe oficial + licenças (achado automaticamente)
+  ui/terminal/               main, term, view, commands, theme, i18n
+  daemon/                    termchatd (Linux/macOS) + systemd user service
+  themes/                    .ini themes (read next to the executable)
+  termchat.exe               written to the root by the build: copying the folder = taking the app
+  tests/                     test_store, test_proto, test_e2e, test_daemon (ctest) and tor_smoke (manual)
+  third_party/               libsodium (prebuilt MinGW) and sqlite (amalgamation), verified
+  tools/tor/                 official tor.exe + licenses (found automatically; not in the repository)
 ```
 
-Dependências: **libsodium**, **SQLite**. Pré-requisito em tempo de execução: **tor** instalado pelo usuário. Build com **CMake** (Windows: GCC MinGW-w64 + Ninja).
+Dependencies: **libsodium**, **SQLite**. Runtime requirement: **tor**. Built with **CMake** (Windows:
+GCC MinGW-w64 + Ninja; Linux: GCC/Clang).
 
 ---
 
-## 12. Ordem de implementação
+## 12. Implementation order
 
-1. ✓ Esqueleto CMake + camada de sockets + armazenamento cifrado (com testes).
-2. ✓ Controle do Tor: iniciar, publicar onion, conectar via SOCKS5.
-3. ✓ Handshake e quadros cifrados, testados entre instâncias na mesma máquina.
-4. ✓ Contatos, mensagens, ACK e fila offline.
-5. ✓ API pública + UI de terminal com temas.
-6. Teste real entre dois PCs diferentes pelo Tor (o `tor_smoke` já testa duas instâncias pelo Tor no mesmo PC).
-7. ✓ Linux: compila e passa nos testes (dez/2026); `termchatd` com `test_daemon`.
+1. ✓ CMake skeleton + socket layer + encrypted storage (with tests).
+2. ✓ Tor control: start, publish the onion, connect through SOCKS5.
+3. ✓ Handshake and encrypted frames, tested between instances on the same machine.
+4. ✓ Contacts, messages, ACK and offline queue.
+5. ✓ Public API + terminal UI with themes.
+6. Real test between two different computers over Tor (`tor_smoke` already tests two instances over
+   Tor on one machine).
+7. ✓ Linux: builds and passes the tests (Dec 2026); `termchatd` with `test_daemon`.
+8. ✓ English as the official language, Portuguese interface, GPL-3.0.
 
 ---
 
-## 13. Decisões
+## 13. Decisions
 
-Fechadas na v0.3:
-- Handshake próprio sobre libsodium (SIGMA-I), sem Noise-C.
-- Senha obrigatória ao abrir.
-- Fila sem expiração.
-- UI sem curses, com camada ANSI própria.
+Closed:
+- Own handshake on top of libsodium (SIGMA-I), no Noise-C.
+- Mandatory password on open.
+- Queue without expiry.
+- UI without curses, with its own ANSI layer.
+- English is the project's official language; the interface also speaks Portuguese (Brazil).
+- License: GPL-3.0-or-later.
 
-Ainda abertas:
-- Integração com o Spartanos fica para depois da etapa 3.
-- Instalador para Windows (empacotar o `termchat.exe` com `themes/` e instruções do Tor).
+Still open:
+- Spartanos integration comes after stage 3.
+- A Windows installer.
+- An external security audit.

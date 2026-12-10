@@ -1,0 +1,45 @@
+TermChat 0.1 - portable version for Windows 10/11
+=================================================
+
+Nothing to install. This folder already has the program (termchat.exe),
+the themes (themes) and Tor (tools\tor). Everything else is source code.
+
+USING IT ON ANOTHER COMPUTER
+1. Copy the whole TermChat folder to the other computer (USB stick, network, zip...).
+2. Double-click termchat.exe.
+   - Windows may show "Windows protected your PC" (the program is not
+     signed). Click "More info" and then "Run anyway".
+   - Windows Firewall may ask about tor.exe. Allowing private networks only
+     is fine: TermChat only talks to Tor on the same computer.
+   - It looks better in Windows "Terminal" (right-click a folder >
+     Open in Terminal, then type .\termchat.exe).
+3. Choose a vault from the list (arrow keys or type its name) and enter the password.
+   The first time, choose "+ create a new vault", give it a name (e.g. personal)
+   and create a password. There is NO password recovery.
+4. Wait until the top bar shows "tor: online" (from 10 seconds to a few
+   minutes the first time).
+
+CHATTING BETWEEN TWO COMPUTERS
+1. On both computers, type /id and Enter. The ID (tc1:...) is copied automatically.
+2. Send each other the IDs over a channel you trust.
+3. On computer 1: /add <ID of computer 2> <nickname>     (paste the ID with Ctrl+V)
+4. The request shows up on computer 2. Type: /accept
+5. Press Tab to open the conversation and type. Enter sends.
+   [queued] = waiting for the other side to come online, [sent], [delivered].
+6. Optional: run /verify on both computers and check that the code is the same.
+
+OTHER COMMANDS: /help (or F1). Quit: /quit or Ctrl+Q.
+LANGUAGE: TermChat follows the system language. To change it: /lang en or /lang pt.
+
+IF SOMETHING IS MISSING
+When it opens, TermChat checks that Tor, the themes and the data folder are fine
+and tells you what is missing. To only check, without opening: termchat.exe --check
+
+WHERE THE DATA LIVES
+%APPDATA%\TermChat\<vault>   (encrypted vault; the program folder stores nothing)
+Another identity on the same computer: "+ create a new vault" in the list.
+Open a vault directly, without the list: termchat.exe --profile name
+Change the theme:                        /theme amber   (or dos-blue, green-phosphor)
+
+The bundled Tor is the official Tor Expert Bundle 0.4.9.17 (licenses in tools\tor\licenses).
+TermChat itself is free software under the GNU GPL v3.0 or later (see LICENSE).

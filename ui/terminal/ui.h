@@ -1,9 +1,18 @@
-/* Estado da UI de terminal (exemplo oficial de uso da API do libtermchat). */
+/* Terminal UI state (the official example of how to use the libtermchat API). */
 #ifndef TC_UI_H
 #define TC_UI_H
 #include "libtermchat.h"
 #include "term.h"
 #include "theme.h"
+
+/* i18n.c: English is the source language; _() returns the current language's text. */
+enum { LANG_EN = 0, LANG_PT = 1 };
+const char *tr(const char *en);
+#define _(s) tr(s)
+void ui_lang_set(int lang);
+int  ui_lang_get(void);
+int  ui_lang_parse(const char *s);   /* "en" | "pt" | -1 */
+int  ui_lang_detect(void);
 
 #define UI_MAX_CONTACTS 256
 #define UI_MAX_HIST     300
@@ -26,7 +35,7 @@ typedef struct {
     char       cur[TC_ID_STRLEN];   /* conversa aberta ("" = console) */
     tc_message *hist;
     int        nhist;
-    int        scroll;              /* linhas roladas para cima */
+    int        scroll;              /* lines scrolled up */
 
     struct { int lv; char text[300]; } console[UI_CONSOLE];
     int        ncon;
@@ -48,9 +57,9 @@ typedef struct {
 
     int        running, dirty;
 
-    /* contadores de eventos (usados pelo modo roteiro) */
+    /* event counters (used by the script mode) */
     int        ev_requests, ev_messages, ev_accepted, ev_delivered;
-    char       auto_pw[256];        /* senha vinda do roteiro */
+    char       auto_pw[256];        /* password from the script */
 } ui_t;
 
 /* view.c */

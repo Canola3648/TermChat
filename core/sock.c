@@ -1,5 +1,5 @@
-/* Camada fina de sockets: esconde as diferenças entre Winsock e POSIX.
- * Só fala com 127.0.0.1 (o Tor, ou o próprio PC nos testes). */
+/* Thin socket layer: hides the differences between Winsock and POSIX.
+ * Only talks to 127.0.0.1 (Tor, or the same machine in tests). */
 #include "internal.h"
 
 #include <string.h>

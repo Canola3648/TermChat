@@ -8,7 +8,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 # ---------------------------------------------------------------- libsodium
-set(SODIUM_ROOT "" CACHE PATH "Pasta do libsodium (include/ e lib/)")
+set(SODIUM_ROOT "" CACHE PATH "libsodium folder (include/ and lib/)")
 if(WIN32 AND NOT SODIUM_ROOT)
   set(SODIUM_ROOT "${CMAKE_SOURCE_DIR}/third_party/libsodium-win64")
 endif()
@@ -19,10 +19,10 @@ else()
   find_library(SODIUM_LIBRARY NAMES sodium HINTS "${SODIUM_ROOT}/lib")
 endif()
 if(NOT SODIUM_INCLUDE_DIR OR NOT SODIUM_LIBRARY)
-  message(FATAL_ERROR "libsodium nao encontrado. Defina -DSODIUM_ROOT=<pasta>.")
+  message(FATAL_ERROR "libsodium not found. Set -DSODIUM_ROOT=<dir>.")
 endif()
 
-# ---------------------------------------------------------------- sqlite (amalgama)
+# ---------------------------------------------------------------- sqlite (amalgamation)
 add_library(tc_sqlite STATIC third_party/sqlite/sqlite3.c)
 target_include_directories(tc_sqlite PUBLIC third_party/sqlite)
 target_compile_definitions(tc_sqlite PRIVATE
@@ -38,7 +38,7 @@ add_library(termchat STATIC
 target_include_directories(termchat PUBLIC include PRIVATE core ${SODIUM_INCLUDE_DIR})
 target_link_libraries(termchat PUBLIC tc_sqlite ${SODIUM_LIBRARY})
 target_compile_definitions(termchat PUBLIC SODIUM_STATIC)
-# compat.c entra direto em cada executável (o libsodium.a vem depois na linha de link)
+# compat.c goes straight into every executable (libsodium.a comes later on the link line)
 target_sources(termchat INTERFACE ${CMAKE_SOURCE_DIR}/core/compat.c)
 if(WIN32)
   target_link_libraries(termchat PUBLIC ws2_32)
@@ -47,10 +47,10 @@ if(NOT MSVC)
   target_compile_options(termchat PRIVATE -Wall -Wextra -Wno-unused-parameter)
 endif()
 
-# ---------------------------------------------------------------- UI de terminal
+# ---------------------------------------------------------------- terminal UI
 add_executable(termchat_ui
   ui/terminal/main.c ui/terminal/term.c ui/terminal/theme.c
-  ui/terminal/view.c ui/terminal/commands.c)
+  ui/terminal/view.c ui/terminal/commands.c ui/terminal/i18n.c)
 set_target_properties(termchat_ui PROPERTIES OUTPUT_NAME termchat)
 target_include_directories(termchat_ui PRIVATE ui/terminal)
 target_link_libraries(termchat_ui PRIVATE termchat)
@@ -60,11 +60,11 @@ endif()
 if(WIN32 AND NOT MSVC)
   target_link_options(termchat_ui PRIVATE -static)
 endif()
-# O termchat.exe vai para a raiz do projeto, ao lado de themes/ e tools/tor/:
-# assim basta copiar a pasta para outro PC.
+# termchat.exe goes to the project root, next to themes/ and tools/tor/:
+# so copying the folder is enough to take it to another computer.
 set_target_properties(termchat_ui PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
-# ---------------------------------------------------------------- testes
+# ---------------------------------------------------------------- tests
 enable_testing()
 foreach(t test_store test_proto test_e2e tor_smoke)
   add_executable(${t} tests/${t}.c)
@@ -76,13 +76,13 @@ foreach(t test_store test_proto test_e2e tor_smoke)
   if(WIN32 AND NOT MSVC)
     target_link_options(${t} PRIVATE -static)
   endif()
-  if(NOT t STREQUAL "tor_smoke")   # o teste pelo Tor precisa de internet: rodar à mão
+  if(NOT t STREQUAL "tor_smoke")   # the Tor test needs internet: run it by hand
     add_test(NAME ${t} COMMAND ${t})
   endif()
 endforeach()
 
-# ---------------------------------------------------------------- instalação (Linux)
-# cmake --install build --prefix /usr/local  ->  bin/termchat e share/termchat/themes/
+# ---------------------------------------------------------------- install (Linux)
+# cmake --install build --prefix /usr/local  ->  bin/termchat and share/termchat/themes/
 if(NOT WIN32)
   include(GNUInstallDirs)
   install(TARGETS termchat_ui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
@@ -90,7 +90,7 @@ if(NOT WIN32)
 endif()
 
 # ---------------------------------------------------------------- termchatd (Linux/macOS)
-# Núcleo em segundo plano para UIs em outro processo (ex.: o Lobby). Protocolo em docs/DAEMON.md.
+# Background core for UIs in another process (e.g. the Lobby). Protocol in docs/DAEMON.md.
 if(NOT WIN32)
   add_executable(termchatd daemon/termchatd.c)
   target_include_directories(termchatd PRIVATE core ${SODIUM_INCLUDE_DIR})

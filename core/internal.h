@@ -1,4 +1,4 @@
-/* Partes internas do núcleo. Não faz parte da API pública. */
+/* Core internals. Not part of the public API. */
 #ifndef TC_INTERNAL_H
 #define TC_INTERNAL_H
 
@@ -21,12 +21,12 @@ typedef struct { uint8_t *p; size_t len, cap; } tc_buf;
 int   buf_reserve(tc_buf *b, size_t extra);
 int   buf_append(tc_buf *b, const void *data, size_t n);
 void  buf_consume(tc_buf *b, size_t n);
-void  buf_free(tc_buf *b);       /* zera a memória antes de liberar */
+void  buf_free(tc_buf *b);       /* wipes memory before freeing */
 int   buf_u8(tc_buf *b, uint8_t v);
 int   buf_u16(tc_buf *b, uint16_t v);
 int   buf_u64(tc_buf *b, uint64_t v);
-int   buf_str8(tc_buf *b, const char *s);   /* tamanho u8 + bytes */
-int   buf_str16(tc_buf *b, const char *s);  /* tamanho u16 + bytes */
+int   buf_str8(tc_buf *b, const char *s);   /* u8 length + bytes */
+int   buf_str16(tc_buf *b, const char *s);  /* u16 length + bytes */
 
 typedef struct { const uint8_t *p; size_t len, off; int err; } tc_rd;
 void  rd_init(tc_rd *r, const void *p, size_t len);
@@ -39,12 +39,12 @@ int   rd_str16(tc_rd *r, char *out, size_t outlen);
 
 void  hex_encode(const uint8_t *in, size_t n, char *out);          /* out: 2n+1 */
 int   hex_decode(const char *in, uint8_t *out, size_t n);
-void  b32_encode(const uint8_t *in, size_t n, char *out);          /* minúsculo, sem '=' */
-int   b32_decode(const char *in, uint8_t *out, size_t n);          /* exige tamanho exato */
+void  b32_encode(const uint8_t *in, size_t n, char *out);          /* lowercase, no '=' */
+int   b32_decode(const char *in, uint8_t *out, size_t n);          /* requires the exact length */
 int   b32_valid(const char *s, size_t n);
 
-int64_t tc_now(void);       /* segundos Unix */
-int64_t tc_now_ms(void);    /* monotônico */
+int64_t tc_now(void);       /* Unix seconds */
+int64_t tc_now_ms(void);    /* monotonic */
 void  tc_strcpy(char *dst, const char *src, size_t dstlen);
 int   tc_path_join(char *out, size_t n, const char *a, const char *b);
 int   tc_mkdirs(const char *path);
@@ -63,12 +63,12 @@ typedef int tc_sock;
 #  define TC_BADSOCK (-1)
 #endif
 int     sock_init(void);
-tc_sock sock_listen_local(uint16_t *port);           /* 127.0.0.1; *port=0 escolhe */
+tc_sock sock_listen_local(uint16_t *port);           /* 127.0.0.1; *port=0 picks one */
 tc_sock sock_accept(tc_sock l);
 tc_sock sock_connect_local(uint16_t port, int nonblock);
-int     sock_connect_result(tc_sock s);              /* 0 ok, <0 falhou */
-long    sock_send(tc_sock s, const void *p, size_t n);   /* >=0, -1 bloquearia, -2 erro */
-long    sock_recv(tc_sock s, void *p, size_t n);         /* >0, 0 fechado, -1 bloquearia, -2 erro */
+int     sock_connect_result(tc_sock s);              /* 0 ok, <0 failed */
+long    sock_send(tc_sock s, const void *p, size_t n);   /* >=0, -1 would block, -2 error */
+long    sock_recv(tc_sock s, void *p, size_t n);         /* >0, 0 closed, -1 would block, -2 error */
 void    sock_close(tc_sock s);
 int     sock_set_nonblock(tc_sock s);
 
@@ -76,13 +76,13 @@ int     sock_set_nonblock(tc_sock s);
 typedef struct sqlite3 sqlite3;
 typedef struct {
     sqlite3 *db;
-    uint8_t  master[32];   /* chave mestra (em memória travada) */
-    uint8_t  k_rec[32];    /* cifra os registros */
-    uint8_t  k_idx[32];    /* índices cegos (hash com chave) */
+    uint8_t  master[32];   /* master key (in locked memory) */
+    uint8_t  k_rec[32];    /* encrypts records */
+    uint8_t  k_idx[32];    /* blind indexes (keyed hash) */
     char     dir[1024];
 } tc_store;
 
-void store_set_fast_kdf(int on);   /* só para testes */
+void store_set_fast_kdf(int on);   /* tests only */
 int  store_vault_create(const char *dir, const char *password, uint8_t master_out[32]);
 int  store_open(tc_store *st, const char *dir, const char *password);
 void store_close(tc_store *st);
@@ -123,8 +123,8 @@ typedef struct {
     int     initiator;
     uint8_t e_pk[32], e_sk[32], re_pk[32];
     uint8_t h[32];
-    uint8_t k_i2r[32], k_r2i[32];   /* chaves do próprio handshake */
-    uint8_t c2s[32], s2c[32];       /* saída do crypto_kx */
+    uint8_t k_i2r[32], k_r2i[32];   /* keys for the handshake itself */
+    uint8_t c2s[32], s2c[32];       /* crypto_kx output */
     uint8_t my_id[32], peer_id[32];
 } tc_hs;
 
@@ -146,10 +146,10 @@ typedef struct {
 int  stream_init_push(tc_stream *s, const uint8_t key[32],
                       uint8_t *header);
 int  stream_init_pull(tc_stream *s, const uint8_t key[32], const uint8_t *header);
-int  stream_seal(tc_stream *s, const uint8_t *body, size_t n, tc_buf *out);   /* anexa quadro */
+int  stream_seal(tc_stream *s, const uint8_t *body, size_t n, tc_buf *out);   /* appends a frame */
 int  stream_open(tc_stream *s, const uint8_t *ct, size_t n, uint8_t *body, size_t *body_len);
 int  frame_put(tc_buf *out, const uint8_t *data, size_t n);
-/* 1 = quadro completo em data e n (consumir 2+n), 0 = incompleto, <0 erro */
+/* 1 = complete frame in data and n (consume 2+n), 0 = incomplete, <0 error */
 int  frame_peek(const tc_buf *in, const uint8_t **data, size_t *n);
 
 enum {
@@ -179,7 +179,7 @@ int  tor_add_onion(tc_tor *t, const char *key, uint16_t vport, uint16_t local_po
 int  tor_bootstrap(tc_tor *t, int *progress, char *summary, size_t sumlen);
 void tor_stop(tc_tor *t);
 
-/* ================================================================ api.c (testes) */
+/* ================================================================ api.c (tests) */
 int  tc__start_direct(tc_ctx *ctx, tc_event_cb cb, void *user, uint16_t *listen_port);
 int  tc__contact_set_direct_port(tc_ctx *ctx, const char *contact_id, uint16_t port);
 

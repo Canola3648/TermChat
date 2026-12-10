@@ -35,8 +35,8 @@ int term_init(void)
     SetConsoleCP(CP_UTF8);
     if (!SetConsoleMode(hout, old_out | ENABLE_VIRTUAL_TERMINAL_PROCESSING | DISABLE_NEWLINE_AUTO_RETURN) &&
         !SetConsoleMode(hout, old_out | ENABLE_VIRTUAL_TERMINAL_PROCESSING))
-        return -2;   /* console antigo sem VT */
-    /* QuickEdit ligado: selecionar com o mouse copia e o clique direito cola. */
+        return -2;   /* old console without VT */
+    /* QuickEdit on: selecting with the mouse copies and right-click pastes. */
     SetConsoleMode(hin, ENABLE_WINDOW_INPUT | ENABLE_EXTENDED_FLAGS | ENABLE_QUICK_EDIT_MODE);
     term_size(&last_w, &last_h);
     term_write(ENTER_SEQ, sizeof ENTER_SEQ - 1);
@@ -79,7 +79,7 @@ static char *paste_buf = NULL;
 
 const char *term_paste_text(void) { return paste_buf ? paste_buf : ""; }
 
-/* Lê a área de transferência (Ctrl+V que o console não tratou sozinho). */
+/* Reads the clipboard (a Ctrl+V the console did not handle by itself). */
 static int read_clipboard(void)
 {
     int ok = 0;
@@ -121,8 +121,8 @@ int term_key(void)
         int alt = (k->dwControlKeyState & (LEFT_ALT_PRESSED)) != 0;
         int shift = (k->dwControlKeyState & SHIFT_PRESSED) != 0;
         WCHAR wc = k->uChar.UnicodeChar;
-        /* Caractere imprimível primeiro. Ao colar, alguns terminais mandam o código virtual
-         * igual ao próprio caractere: 'p' (0x70) chegava como VK_F1 e sumia do texto colado. */
+        /* Printable character first. When pasting, some terminals send a virtual key code
+         * equal to the character itself: 'p' (0x70) arrived as VK_F1 and vanished from pasted text. */
         if (wc >= 0x20 && wc != 0x7F && !(ctrl && !alt)) {
             if (wc >= 0xD800 && wc <= 0xDBFF) { hi_surrogate = wc; continue; }
             if (wc >= 0xDC00 && wc <= 0xDFFF) {
@@ -289,7 +289,7 @@ int term_key(void)
 }
 
 void term_bell(void) { term_write("\a", 1); }
-const char *term_paste_text(void) { return ""; }   /* no Linux/macOS o terminal cola como teclas comuns */
+const char *term_paste_text(void) { return ""; }   /* on Linux/macOS the terminal pastes as ordinary keys */
 #endif
 
 /* ------------------------------------------------------------ UTF-8 */

@@ -1,4 +1,4 @@
-/* Desenho da tela inteira a cada mudança (é pequena, cabe num único write). */
+/* Draws the whole screen on every change (it is small and fits in a single write). */
 #include "ui.h"
 
 #include <stdarg.h>
@@ -7,7 +7,7 @@
 #include <string.h>
 #include <time.h>
 
-/* Marcadores de cor dentro das linhas: '\x01' + código. */
+/* Color markers inside lines: '\x01' + code. */
 #define MK "\x01"
 enum { C_FG = 'f', C_HI = 'h', C_DIM = 'd', C_WARN = 'w', C_ERR = 'e', C_OK = 'o', C_BORDER = 'b' };
 
@@ -57,7 +57,7 @@ static void fg(obuf *o, rgb c) { ob_f(o, "\x1b[38;2;%u;%u;%um", c.r, c.g, c.b); 
 static void bg(obuf *o, rgb c) { cur_bg = c; ob_f(o, "\x1b[48;2;%u;%u;%um", c.r, c.g, c.b); }
 static void go(obuf *o, int row, int col) { ob_f(o, "\x1b[%d;%dH", row + 1, col + 1); }
 
-/* Escreve até `width` colunas (1 por caractere), interpretando marcadores, e completa com espaços. */
+/* Writes up to `width` columns (1 per character), honoring markers, and pads with spaces. */
 static void put_clip(obuf *o, const char *s, int width, char base)
 {
     int used = 0;
@@ -79,7 +79,7 @@ static void hline(obuf *o, int n)
     for (int i = 0; i < n; i++) ob_s(o, T->box[B_H]);
 }
 
-/* ------------------------------------------------------------ linhas com quebra */
+/* ------------------------------------------------------------ wrapped lines */
 typedef struct { char *s; } dline;
 typedef struct { dline *v; int n, cap; } dlines;
 
@@ -107,7 +107,7 @@ static void dl_free(dlines *d)
     d->n = d->cap = 0;
 }
 
-/* Quebra `text` (sem marcadores) em linhas de largura `w`; a primeira leva `prefix`
+/* Wraps `text` (no markers) into lines of width `w`; the first one gets `prefix`
  * (que pode ter marcadores e ocupa `prefix_w` colunas); as seguintes recuam `indent`. */
 static void wrap(dlines *d, const char *prefix, int prefix_w, const char *text, char color, int w, int indent,
                  const char *suffix)
@@ -127,7 +127,7 @@ static void wrap(dlines *d, const char *prefix, int prefix_w, const char *text, 
     const unsigned char *p = (const unsigned char *)text;
     while (*p) {
         if (*p == '\n') { dl_add(d, line, ll); first = 0; START_LINE(); p++; continue; }
-        /* tamanho da próxima palavra */
+        /* length of the next word */
         const unsigned char *q = p;
         int wl = 0;
         while (*q && *q != ' ' && *q != '\n') { q += *q < 0x80 ? 1 : *q >= 0xF0 ? 4 : *q >= 0xE0 ? 3 : 2; wl++; }
@@ -198,15 +198,15 @@ static char lv_color(int lv)
 static const char *net_label(ui_t *ui, char *buf, size_t n)
 {
     switch (ui->net) {
-    case TC_NET_STARTING: return "tor: iniciando";
+    case TC_NET_STARTING: return _("tor: starting");
     case TC_NET_BOOTSTRAP: snprintf(buf, n, "tor: %d%%", ui->progress); return buf;
     case TC_NET_ONLINE: return "tor: online";
-    case TC_NET_ERROR: return "tor: erro";
-    default: return "tor: desligado";
+    case TC_NET_ERROR: return _("tor: error");
+    default: return _("tor: off");
     }
 }
 
-/* ------------------------------------------------------------ painéis */
+/* ------------------------------------------------------------ panes */
 static void build_chat(ui_t *ui, dlines *d, int w)
 {
     const char *nick = ui_nick(ui, ui->cur);
@@ -222,22 +222,22 @@ static void build_chat(ui_t *ui, dlines *d, int w)
         char pre[160];
         int pw;
         if (m->outgoing)
-            pw = snprintf(pre, sizeof pre, MK "d[%02d:%02d] " MK "fvocê> ", tmv.tm_hour, tmv.tm_min);
+            pw = snprintf(pre, sizeof pre, MK "d[%02d:%02d] " MK "f%s> ", tmv.tm_hour, tmv.tm_min, _("you"));
         else
             pw = snprintf(pre, sizeof pre, MK "d[%02d:%02d] " MK "h%s> ", tmv.tm_hour, tmv.tm_min, nick);
         (void)pw;
-        int prefix_w = 8 + (m->outgoing ? 6 : utf8_len(nick) + 2);
-        const char *suf = !m->outgoing ? "" : m->state == TC_MSG_QUEUED ? "[fila]"
-                        : m->state == TC_MSG_SENT ? "[enviado]" : "[entregue]";
+        int prefix_w = 8 + (m->outgoing ? utf8_len(_("you")) : utf8_len(nick)) + 2;
+        const char *suf = !m->outgoing ? "" : m->state == TC_MSG_QUEUED ? _("[queued]")
+                        : m->state == TC_MSG_SENT ? _("[sent]") : _("[delivered]");
         wrap(d, pre, prefix_w, m->text, m->outgoing ? C_FG : C_HI, w, 8, suf);
     }
     if (ui->nhist == 0) {
         tc_contact c;
         int st = -1;
         for (int i = 0; i < ui->ncontacts; i++) if (!strcmp(ui->contacts[i].id, ui->cur)) { c = ui->contacts[i]; st = c.state; }
-        const char *msg = st == TC_CONTACT_PENDING_IN ? "Pedido de contato recebido. Use /aceitar ou /recusar."
-                        : st == TC_CONTACT_PENDING_OUT ? "Pedido enviado. Quando o contato aceitar, a conversa começa. Mensagens escritas agora ficam na fila."
-                        : "Nenhuma mensagem ainda. Escreva e tecle Enter.";
+        const char *msg = st == TC_CONTACT_PENDING_IN ? _("Contact request received. Use /accept or /reject.")
+                        : st == TC_CONTACT_PENDING_OUT ? _("Request sent. The conversation starts when they accept. Messages written now wait in the queue.")
+                        : _("No messages yet. Type and press Enter.");
         wrap(d, "", 0, msg, C_DIM, w, 0, NULL);
     }
 }
@@ -247,7 +247,7 @@ static void build_console(ui_t *ui, dlines *d, int w)
     for (int i = 0; i < T->nheader; i++) {
         char tmp[200];
         snprintf(tmp, sizeof tmp, MK "h%s", T->header[i]);
-        dl_add(d, tmp, strlen(tmp));   /* desenho não quebra: corta na borda */
+        dl_add(d, tmp, strlen(tmp));   /* the drawing does not wrap: it is cut at the border */
     }
     dl_add(d, "", 0);
     for (int i = 0; i < ui->ncon; i++)
@@ -266,7 +266,7 @@ void ui_render(ui_t *ui)
         ob_s(&o, "\x1b[2J");
         go(&o, 0, 0);
         fg(&o, T->warn);
-        ob_s(&o, "Janela pequena demais (mínimo 50x12).");
+        ob_s(&o, _("Window too small (minimum 50x12)."));
         term_write(o.p, o.len);
         free(o.p);
         return;
@@ -277,11 +277,11 @@ void ui_render(ui_t *ui)
     int RW = W - LW - 3;
     int BH = H - 5;
 
-    /* topo */
+    /* top border */
     char title[300], nb[32];
     snprintf(title, sizeof title, " TermChat %s " , TC_VERSION);
     char right[120];
-    snprintf(right, sizeof right, " perfil: %s %s %s ", ui->profile, T->box[B_H], net_label(ui, nb, sizeof nb));
+    snprintf(right, sizeof right, _(" profile: %s %s %s "), ui->profile, T->box[B_H], net_label(ui, nb, sizeof nb));
     go(&o, 0, 0);
     fg(&o, T->border);
     ob_s(&o, T->box[B_TL]);
@@ -297,11 +297,11 @@ void ui_render(ui_t *ui)
     ob_s(&o, T->box[B_H]);
     ob_s(&o, T->box[B_TR]);
 
-    /* lista de contatos */
+    /* contact list */
     dlines left = {0};
     {
         char tmp[200];
-        snprintf(tmp, sizeof tmp, MK "h CONTATOS (%d)", ui->ncontacts);
+        snprintf(tmp, sizeof tmp, MK "h %s (%d)", _("CONTACTS"), ui->ncontacts);
         dl_add(&left, tmp, strlen(tmp));
         dl_add(&left, "", 0);
         for (int i = 0; i < ui->ncontacts; i++) {
@@ -314,28 +314,28 @@ void ui_render(ui_t *ui)
             dl_add(&left, tmp, strlen(tmp));
         }
         if (!ui->ncontacts) {
-            { const char *a = MK "d sem contatos."; dl_add(&left, a, strlen(a)); }
-            { const char *b = MK "d use /add"; dl_add(&left, b, strlen(b)); }
+            { char a[64]; snprintf(a, sizeof a, MK "d %s", _("no contacts.")); dl_add(&left, a, strlen(a)); }
+            { char b[64]; snprintf(b, sizeof b, MK "d %s", _("use /add")); dl_add(&left, b, strlen(b)); }
         }
     }
 
-    /* painel direito */
+    /* right pane */
     dlines rightp = {0};
     char rhead[300];
     if (ui->cur[0]) {
         build_chat(ui, &rightp, RW - 1);
         tc_contact *c = NULL;
         for (int i = 0; i < ui->ncontacts; i++) if (!strcmp(ui->contacts[i].id, ui->cur)) c = &ui->contacts[i];
-        const char *st = !c ? "" : c->state == TC_CONTACT_PENDING_IN ? "pedido recebido"
-                       : c->state == TC_CONTACT_PENDING_OUT ? "aguardando aceite"
-                       : c->online ? "● online" : "○ offline";
+        const char *st = !c ? "" : c->state == TC_CONTACT_PENDING_IN ? _("request received")
+                       : c->state == TC_CONTACT_PENDING_OUT ? _("waiting for acceptance")
+                       : c->online ? _("● online") : _("○ offline");
         char q[64] = "";
-        if (c && c->queued) snprintf(q, sizeof q, "  fila: %d", c->queued);
-        snprintf(rhead, sizeof rhead, MK "h conversa com %s" MK "d  %s%s%s", ui_nick(ui, ui->cur), st, q,
-                 c && c->ephemeral ? "  efêmero" : "");
+        if (c && c->queued) snprintf(q, sizeof q, _("  queued: %d"), c->queued);
+        snprintf(rhead, sizeof rhead, MK "h %s %s" MK "d  %s%s%s", _("conversation with"), ui_nick(ui, ui->cur), st, q,
+                 c && c->ephemeral ? _("  ephemeral") : "");
     } else {
         build_console(ui, &rightp, RW - 1);
-        snprintf(rhead, sizeof rhead, MK "h console" MK "d  (Esc volta aqui; Tab abre conversas)");
+        snprintf(rhead, sizeof rhead, MK "h console" MK "d  %s", _("(Esc comes back here; Tab opens conversations)"));
     }
     int area = BH - 1;
     int maxscroll = rightp.n > area ? rightp.n - area : 0;
@@ -368,7 +368,7 @@ void ui_render(ui_t *ui)
     }
     dl_free(&left);
 
-    /* separador */
+    /* separator */
     go(&o, H - 4, 0);
     fg(&o, T->border);
     ob_s(&o, T->box[B_LT]);
@@ -376,7 +376,7 @@ void ui_render(ui_t *ui)
     ob_s(&o, T->box[B_BT]);
     if (ui->scroll > 0) {
         char sc[64];
-        snprintf(sc, sizeof sc, "%s rolado %d linhas (PgDn desce) ", T->box[B_H], ui->scroll);
+        snprintf(sc, sizeof sc, _("%s scrolled %d lines (PgDn goes down) "), T->box[B_H], ui->scroll);
         fg(&o, T->warn);
         ob_s(&o, sc);
         fg(&o, T->border);
@@ -398,12 +398,12 @@ void ui_render(ui_t *ui)
     fg(&o, T->border);
     ob_s(&o, T->box[B_V]);
 
-    /* entrada */
+    /* input line */
     go(&o, H - 2, 0);
     ob_s(&o, T->box[B_V]);
-    const char *label = ui->prompt == PR_OLD_PW ? " senha atual: " : ui->prompt == PR_NEW_PW ? " nova senha: "
-                      : ui->prompt == PR_NEW_PW2 ? " repita a nova senha: "
-                      : ui->prompt == PR_CONFIRM_REMOVE ? " confirma? (s/n): "
+    const char *label = ui->prompt == PR_OLD_PW ? _(" current password: ") : ui->prompt == PR_NEW_PW ? _(" new password: ")
+                      : ui->prompt == PR_NEW_PW2 ? _(" repeat the new password: ")
+                      : ui->prompt == PR_CONFIRM_REMOVE ? _(" confirm? (y/n): ")
                       : ui->cur[0] ? " > " : " $ ";
     fg(&o, T->hi);
     ob_s(&o, label);
@@ -432,10 +432,10 @@ void ui_render(ui_t *ui)
     fg(&o, T->border);
     ob_s(&o, T->box[B_V]);
 
-    /* base com dicas */
+    /* bottom line with hints */
     go(&o, H - 1, 0);
     ob_s(&o, T->box[B_BL]);
-    const char *hint = " Tab conversa  Esc console  PgUp/PgDn rolar  /ajuda  Ctrl+Q sair ";
+    const char *hint = _(" Tab chat  Esc console  PgUp/PgDn scroll  /help  Ctrl+Q quit ");
     int hw = utf8_len(hint);
     if (hw + 4 <= W) {
         hline(&o, 1);
@@ -448,7 +448,7 @@ void ui_render(ui_t *ui)
     }
     ob_s(&o, T->box[B_BR]);
 
-    /* cursor na linha de entrada */
+    /* cursor on the input line */
     go(&o, H - 2, 1 + lw + (cur_chars - skip));
     ob_s(&o, "\x1b[?25h");
     term_write(o.p, o.len);

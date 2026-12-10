@@ -1,5 +1,6 @@
-/* Temas em arquivos .ini (pasta themes/). Se a pasta sumir, os três temas de fábrica
- * continuam disponíveis embutidos no programa. */
+/* Themes in .ini files (themes/ folder). If the folder is missing, the three stock themes
+ * are still available, built into the program.
+ * Keys are in English; the Portuguese keys of older theme files still work. */
 #include "theme.h"
 
 #include <ctype.h>
@@ -20,6 +21,15 @@ static const char *LOGO[] = {
     "  | |  __/ |  | | | | | | |___| | | | (_| | |_ ",
     "  |_|\\___|_|  |_| |_| |_|\\____|_| |_|\\__,_|\\__|",
 };
+
+/* Old Portuguese theme names keep working. */
+static const char *canonical(const char *name)
+{
+    if (!strcmp(name, "fosforo-verde")) return "green-phosphor";
+    if (!strcmp(name, "ambar")) return "amber";
+    if (!strcmp(name, "dos-azul")) return "dos-blue";
+    return name;
+}
 
 static void set_box(theme_t *t, const char *spec)
 {
@@ -49,23 +59,23 @@ void theme_builtin(theme_t *t, const char *name)
     memset(t, 0, sizeof *t);
     for (int i = 0; i < 5; i++) snprintf(t->header[i], sizeof t->header[i], "%s", LOGO[i]);
     t->nheader = 5;
-    if (name && strcmp(name, "ambar") == 0) {
-        strcpy(t->name, "ambar");
-        strcpy(t->desc, "Monitor âmbar dos anos 80");
+    if (name && strcmp(canonical(name), "amber") == 0) {
+        strcpy(t->name, "amber");
+        strcpy(t->desc, "1980s amber monitor");
         t->bg = hexrgb("#140c00"); t->fg = hexrgb("#ffb000"); t->hi = hexrgb("#ffd780");
         t->dim = hexrgb("#9a6a00"); t->warn = hexrgb("#fff0b0"); t->err = hexrgb("#ff6040");
         t->border = hexrgb("#cc8800"); t->sel = hexrgb("#3a2600");
         set_box(t, "╔═╗║╚╝╟╢╤╧");
-    } else if (name && strcmp(name, "dos-azul") == 0) {
-        strcpy(t->name, "dos-azul");
-        strcpy(t->desc, "Tela azul de editor do DOS");
+    } else if (name && strcmp(canonical(name), "dos-blue") == 0) {
+        strcpy(t->name, "dos-blue");
+        strcpy(t->desc, "Blue DOS editor screen");
         t->bg = hexrgb("#0000a8"); t->fg = hexrgb("#c0c0c0"); t->hi = hexrgb("#ffffff");
         t->dim = hexrgb("#7f9fff"); t->warn = hexrgb("#ffff55"); t->err = hexrgb("#ff5555");
         t->border = hexrgb("#55ffff"); t->sel = hexrgb("#00a8a8");
         set_box(t, "╔═╗║╚╝╠╣╦╩");
     } else {
-        strcpy(t->name, "fosforo-verde");
-        strcpy(t->desc, "Fósforo verde de terminal antigo");
+        strcpy(t->name, "green-phosphor");
+        strcpy(t->desc, "Old terminal green phosphor");
         t->bg = hexrgb("#020f04"); t->fg = hexrgb("#33ff66"); t->hi = hexrgb("#b8ffca");
         t->dim = hexrgb("#1a8a3a"); t->warn = hexrgb("#e8ff70"); t->err = hexrgb("#ff6060");
         t->border = hexrgb("#22bb4a"); t->sel = hexrgb("#0b3d18");
@@ -85,11 +95,12 @@ int theme_load(theme_t *t, const char *dir, const char *name)
 {
     for (const char *p = name; *p; p++)
         if (!(isalnum((unsigned char)*p) || *p == '-' || *p == '_')) return -1;
+    name = canonical(name);
     char path[1200];
     snprintf(path, sizeof path, "%s/%s.ini", dir, name);
     FILE *f = fopen(path, "rb");
     if (!f) {
-        if (!strcmp(name, "fosforo-verde") || !strcmp(name, "ambar") || !strcmp(name, "dos-azul")) {
+        if (!strcmp(name, "green-phosphor") || !strcmp(name, "amber") || !strcmp(name, "dos-blue")) {
             theme_builtin(t, name);
             return 0;
         }
@@ -112,19 +123,22 @@ int theme_load(theme_t *t, const char *dir, const char *name)
         *eq = 0;
         char *k = trim(s);
         char *v = eq + 1;
-        if (*v == ' ') v++;   /* preserva espaços do cabeçalho depois do primeiro */
-        if (strcmp(k, "cabecalho") != 0) v = trim(v);
-        if (!strcmp(k, "descricao")) snprintf(t->desc, sizeof t->desc, "%s", v);
-        else if (!strcmp(k, "fundo")) t->bg = hexrgb(v);
-        else if (!strcmp(k, "texto")) t->fg = hexrgb(v);
-        else if (!strcmp(k, "destaque")) t->hi = hexrgb(v);
-        else if (!strcmp(k, "fraco")) t->dim = hexrgb(v);
-        else if (!strcmp(k, "alerta")) t->warn = hexrgb(v);
-        else if (!strcmp(k, "erro")) t->err = hexrgb(v);
-        else if (!strcmp(k, "borda")) t->border = hexrgb(v);
-        else if (!strcmp(k, "selecao")) t->sel = hexrgb(v);
-        else if (!strcmp(k, "bordas")) set_box(t, v);
-        else if (!strcmp(k, "cabecalho") && nheader < 10) {
+        if (*v == ' ') v++;   /* keep the header's spaces after the first one */
+        int is_header = !strcmp(k, "header") || !strcmp(k, "cabecalho");
+        if (!is_header) v = trim(v);
+#define KEY(en, pt) (!strcmp(k, en) || !strcmp(k, pt))
+        if (KEY("description", "descricao")) snprintf(t->desc, sizeof t->desc, "%s", v);
+        else if (KEY("background", "fundo")) t->bg = hexrgb(v);
+        else if (KEY("text", "texto")) t->fg = hexrgb(v);
+        else if (KEY("highlight", "destaque")) t->hi = hexrgb(v);
+        else if (KEY("dim", "fraco")) t->dim = hexrgb(v);
+        else if (KEY("warning", "alerta")) t->warn = hexrgb(v);
+        else if (KEY("error", "erro")) t->err = hexrgb(v);
+        else if (KEY("border", "borda")) t->border = hexrgb(v);
+        else if (KEY("selection", "selecao")) t->sel = hexrgb(v);
+        else if (KEY("borders", "bordas")) set_box(t, v);
+#undef KEY
+        else if (is_header && nheader < 10) {
             snprintf(t->header[nheader++], sizeof t->header[0], "%s", v);
         }
     }
@@ -143,9 +157,9 @@ static int add_name(char names[][32], int n, int max, const char *nm)
 int theme_list(const char *dir, char names[][32], int max)
 {
     int n = 0;
-    n = add_name(names, n, max, "fosforo-verde");
-    n = add_name(names, n, max, "ambar");
-    n = add_name(names, n, max, "dos-azul");
+    n = add_name(names, n, max, "green-phosphor");
+    n = add_name(names, n, max, "amber");
+    n = add_name(names, n, max, "dos-blue");
 #ifdef _WIN32
     char pat[1200];
     snprintf(pat, sizeof pat, "%s\\*.ini", dir);

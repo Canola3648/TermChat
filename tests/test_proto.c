@@ -1,4 +1,4 @@
-/* Handshake e quadros: caminho feliz, identidade trocada, adulteração e preenchimento. */
+/* Handshake and frames: happy path, swapped identity, tampering and padding. */
 #include "internal.h"
 #include "testutil.h"
 
@@ -39,13 +39,13 @@ int main(void)
     CHECK(memcmp(irx, rtx, 32) == 0);
     CHECK(memcmp(itx, irx, 32) != 0);
 
-    /* esperava R, mas quem respondeu foi X */
+    /* expected R, but X answered */
     CHECK_RC(run_hs(&I, &X, &R, &hi, &hr, 0), -3);
-    /* adulteração no caminho */
+    /* tampering on the way */
     CHECK_RC(run_hs(&I, &R, &R, &hi, &hr, 2), -2);
     CHECK_RC(run_hs(&I, &R, &R, &hi, &hr, 3), -4);
 
-    /* transporte */
+    /* transport */
     tc_stream a, b;
     memset(&a, 0, sizeof a);
     memset(&b, 0, sizeof b);
@@ -57,10 +57,10 @@ int main(void)
 
     static uint8_t body[70000];
     size_t bl;
-    for (int i = 0; i < 300; i++) {   /* passa por vários rekeys */
+    for (int i = 0; i < 300; i++) {   /* goes through several rekeys */
         tc_buf out = {0};
         char msg[64];
-        snprintf(msg, sizeof msg, "mensagem %d", i);
+        snprintf(msg, sizeof msg, "message %d", i);
         CHECK(stream_seal(&a, (const uint8_t *)msg, strlen(msg), &out) == 0);
         const uint8_t *d; size_t n;
         CHECK(frame_peek(&out, &d, &n) == 1);
@@ -69,7 +69,7 @@ int main(void)
         CHECK(bl == strlen(msg) && memcmp(body, msg, bl) == 0);
         buf_free(&out);
     }
-    /* mensagem grande ocupa múltiplos de 1024 */
+    /* a large message takes multiples of 1024 */
     uint8_t big[4200];
     memset(big, 'x', sizeof big);
     tc_buf out = {0};
@@ -79,7 +79,7 @@ int main(void)
     CHECK(n == 5 * TC_PAD_BLOCK);
     uint8_t *copy = malloc(n);
     memcpy(copy, d, n);
-    copy[100] ^= 1;   /* um bit trocado: tem que falhar */
+    copy[100] ^= 1;   /* one flipped bit: must fail */
     CHECK(stream_open(&a, copy, n, body, &bl) != 0);
     free(copy);
     buf_free(&out);

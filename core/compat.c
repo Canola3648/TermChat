@@ -1,5 +1,5 @@
-/* O libsodium pré-compilado para MinGW chama memset_explicit (C23), que nem todo
- * runtime MinGW tem. Esta versão fraca só entra em uso se o runtime não tiver a sua. */
+/* The prebuilt MinGW libsodium calls memset_explicit (C23), which not every
+ * MinGW runtime has. This weak version is only used when the runtime has none. */
 #include <stddef.h>
 
 #if defined(_WIN32) && defined(__GNUC__)

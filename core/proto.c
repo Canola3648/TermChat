@@ -1,19 +1,19 @@
-/* Handshake e quadros cifrados.
+/* Handshake and encrypted frames.
  *
- * Handshake (SIGMA-I com primitivas do libsodium; mesmo formato de troca do Noise XX):
- *   1. I -> R : versão | e_i                                 (33 bytes)
+ * Handshake (SIGMA-I with libsodium primitives; same message pattern as Noise XX):
+ *   1. I -> R : version | e_i                                (33 bytes)
  *   2. R -> I : e_r | AEAD_r2i( id_r | Sig_r("TC1-R" | h | id_r) )
  *   3. I -> R : AEAD_i2r( id_i | Sig_i("TC1-I" | h | id_i) )
- *   h = BLAKE2b("TermChat-hs-v1" | versão | e_i | e_r)
- *   As chaves AEAD do handshake saem do crypto_kx (X25519 + BLAKE2b) entre as efêmeras,
- *   então só quem fez a troca DH consegue produzir/abrir as identidades (isso faz o papel
- *   do MAC do SIGMA e impede troca de identidade no meio). Cada lado assina a transcrição
- *   com sua chave Ed25519 de longo prazo: autenticação mútua.
- *   Chaves de transporte = BLAKE2b(kx, "TC1-transport" | h | id_r | id_i). Efêmeras novas a
- *   cada conexão: sigilo futuro por sessão.
+ *   h = BLAKE2b("TermChat-hs-v1" | version | e_i | e_r)
+ *   The handshake AEAD keys come from crypto_kx (X25519 + BLAKE2b) between the ephemerals,
+ *   so only whoever did the DH can produce/open the identities (this plays the role of
+ *   the SIGMA MAC and prevents identity misbinding). Each side signs the transcript
+ *   with its long-term Ed25519 key: mutual authentication.
+ *   Transport keys = BLAKE2b(kx, "TC1-transport" | h | id_r | id_i). Fresh ephemerals on
+ *   every connection: per-session forward secrecy.
  *
- * Transporte: crypto_secretstream_xchacha20poly1305 (com rekey periódico). Cada quadro no
- * fio é [u16 tamanho][cifrado], e o cifrado sempre ocupa um múltiplo de 1024 bytes.
+ * Transport: crypto_secretstream_xchacha20poly1305 (with periodic rekey). Each frame on the
+ * wire is [u16 length][ciphertext], and the ciphertext is always a multiple of 1024 bytes.
  */
 #include "internal.h"
 
@@ -56,11 +56,11 @@ static void keyed(uint8_t out[32], const uint8_t key[32], const char *label, con
     crypto_generichash_final(&g, out, 32);
 }
 
-/* Depois de conhecer as duas efêmeras: DH, transcrição e chaves do handshake. */
+/* Once both ephemerals are known: DH, transcript and handshake keys. */
 static int hs_mix(tc_hs *hs)
 {
     int r;
-    if (hs->initiator) /* cliente: rx = s2c, tx = c2s */
+    if (hs->initiator) /* client: rx = s2c, tx = c2s */
         r = crypto_kx_client_session_keys(hs->s2c, hs->c2s, hs->e_pk, hs->e_sk, hs->re_pk);
     else
         r = crypto_kx_server_session_keys(hs->c2s, hs->s2c, hs->e_pk, hs->e_sk, hs->re_pk);
@@ -155,7 +155,7 @@ void hs_transport_keys(tc_hs *hs, uint8_t tx[32], uint8_t rx[32])
     sodium_memzero(r2i, 32);
 }
 
-/* ------------------------------------------------------------ quadros */
+/* ------------------------------------------------------------ frames */
 int frame_put(tc_buf *out, const uint8_t *data, size_t n)
 {
     if (n > TC_FRAME_MAX) return -1;
@@ -193,7 +193,7 @@ int stream_seal(tc_stream *s, const uint8_t *body, size_t n, tc_buf *out)
 {
     if (!s->tx_ready) return -1;
     size_t need = 2 + n + SS_A;
-    size_t total = (need + TC_PAD_BLOCK - 1) / TC_PAD_BLOCK * TC_PAD_BLOCK;   /* cifrado com preenchimento */
+    size_t total = (need + TC_PAD_BLOCK - 1) / TC_PAD_BLOCK * TC_PAD_BLOCK;   /* padded ciphertext */
     if (total > TC_FRAME_MAX) return -1;
     size_t ptlen = total - SS_A;
     uint8_t *pt = sodium_malloc(ptlen);

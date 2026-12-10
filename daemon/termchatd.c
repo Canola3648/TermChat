@@ -1,14 +1,14 @@
-/* termchatd: a libtermchat em segundo plano, para UIs em outros processos (ex.: o Lobby).
+/* termchatd: libtermchat in the background, for UIs in other processes (e.g. the Lobby).
  *
- * Fala por um socket Unix local, uma mensagem JSON por linha:
- *   pedido:   {"id":1,"op":"unlock","profile":"maou","password":"..."}
- *   resposta: {"id":1,"ok":true,...}  ou  {"id":1,"ok":false,"error":"senha","message":"..."}
- *   evento:   {"ev":"friend_online","id":"<contato>"}       (vai para todos os clientes)
- * O protocolo completo está em docs/DAEMON.md.
+ * Talks over a local Unix socket, one JSON message per line:
+ *   request:  {"id":1,"op":"unlock","profile":"maou","password":"..."}
+ *   reply:    {"id":1,"ok":true,...}  or  {"id":1,"ok":false,"error":"password","message":"..."}
+ *   event:    {"ev":"friend_online","id":"<contact>"}       (sent to every client)
+ * The full protocol is in docs/DAEMON.md.
  *
- *   termchatd [--socket caminho] [--tor caminho]
+ *   termchatd [--socket path] [--tor path]
  *
- * Só Linux/macOS por enquanto. Uma thread, um cofre aberto por vez.
+ * Linux/macOS only for now. One thread, one open vault at a time.
  */
 #include "internal.h"
 
@@ -31,8 +31,8 @@
 #define MAX_FIELDS     16
 #define MAX_CONTACTS   512
 
-/* ================================================================ JSON mínimo */
-/* Os pedidos são objetos planos: {"chave": "texto" | número | true | false | null}. */
+/* ================================================================ minimal JSON */
+/* Requests are flat objects: {"key": "text" | number | true | false | null}. */
 typedef struct { char *key; char *str; double num; int type; } jfield;   /* type: 's','n','b','z' */
 typedef struct { jfield f[MAX_FIELDS]; int n; } jobj;
 
@@ -71,7 +71,7 @@ static int hex4(const char *p, unsigned *out)
     return 0;
 }
 
-/* Lê uma string JSON começando em p ('"'). Devolve o fim ou NULL. */
+/* Reads a JSON string starting at p ('"'). Returns its end or NULL. */
 static const char *parse_str(const char *p, char **out)
 {
     if (*p != '"') return NULL;
@@ -99,7 +99,7 @@ static const char *parse_str(const char *p, char **out)
                     p += 6;
                 }
             }
-            if (cp == 0) { buf_free(&b); return NULL; }   /* sem NUL dentro de texto */
+            if (cp == 0) { buf_free(&b); return NULL; }   /* no NUL inside text */
             put_utf8(&b, cp);
             break;
         }
@@ -189,7 +189,7 @@ static struct {
     tc_ctx   *ctx;
     char      profile[TC_PROFILE_MAX];
     char      tor_hint[1024];
-    int       test_direct;      /* --teste-direto: sem Tor, TCP local (só para testes) */
+    int       test_direct;      /* --test-direct: no Tor, local TCP (tests only) */
     uint16_t  direct_port;
     volatile sig_atomic_t quit;
 } D;
@@ -243,7 +243,7 @@ static const char *err_code(int rc)
 static void client_send(client_t *c, tc_buf *line)
 {
     if (c->fd < 0) return;
-    if (c->out.len > 4 * 1024 * 1024) return;   /* cliente parado: descarta em vez de crescer sem limite */
+    if (c->out.len > 4 * 1024 * 1024) return;   /* stalled client: drop instead of growing without limit */
     buf_append(&c->out, line->p, line->len);
     buf_u8(&c->out, '\n');
 }
@@ -267,7 +267,7 @@ static void w_contact(tc_buf *b, const tc_contact *c)
     buf_u8(b, '}');
 }
 
-/* ================================================================ eventos do núcleo */
+/* ================================================================ core events */
 static void on_event(const tc_event *ev, void *user)
 {
     (void)user;
@@ -344,11 +344,19 @@ static int profile_dir(const char *profile, char *out, size_t n)
     return tc_default_data_dir(profile, out, n);
 }
 
-/* Preenche a resposta (depois de "id"). "create" cria o cofre e já o abre, como "unlock". */
+/* Profile used when a request names none: "default", or the older "padrao" if that one already exists. */
+static const char *default_profile(void)
+{
+    char dir[1100];
+    if (tc_default_data_dir("padrao", dir, sizeof dir) == TC_OK && tc_vault_exists(dir)) return "padrao";
+    return "default";
+}
+
+/* Fills in the reply (after "id"). "create" creates the vault and opens it, like "unlock". */
 static void handle_op(const jobj *q, tc_buf *b)
 {
     const char *op = jstr(q, "op");
-    if (!op) { reply_err(b, TC_ERR_INVALID, "falta \"op\""); return; }
+    if (!op) { reply_err(b, TC_ERR_INVALID, "missing \"op\""); return; }
     int rc = TC_OK;
     char dir[1100];
 
@@ -369,7 +377,7 @@ static void handle_op(const jobj *q, tc_buf *b)
     }
     if (!strcmp(op, "check")) {
         const char *profile = jstr(q, "profile");
-        if ((rc = profile_dir(profile ? profile : "padrao", dir, sizeof dir)) != TC_OK) { reply_err(b, rc, NULL); return; }
+        if ((rc = profile_dir(profile ? profile : default_profile(), dir, sizeof dir)) != TC_OK) { reply_err(b, rc, NULL); return; }
         tc_env_report r;
         tc_check_environment(dir, D.tor_hint[0] ? D.tor_hint : NULL, &r);
         w_kbool(b, "ok", 1);
@@ -381,10 +389,10 @@ static void handle_op(const jobj *q, tc_buf *b)
     }
     if (!strcmp(op, "create") || !strcmp(op, "unlock")) {
         const char *profile = jstr(q, "profile"), *pw = jstr(q, "password");
-        if (!pw) { reply_err(b, TC_ERR_INVALID, "falta \"password\""); return; }
-        if ((rc = profile_dir(profile, dir, sizeof dir)) != TC_OK) { reply_err(b, rc, "nome de perfil inválido"); return; }
+        if (!pw) { reply_err(b, TC_ERR_INVALID, "missing \"password\""); return; }
+        if ((rc = profile_dir(profile, dir, sizeof dir)) != TC_OK) { reply_err(b, rc, "invalid profile name"); return; }
         if (!strcmp(op, "create")) {
-            if (tc_vault_exists(dir)) { reply_err(b, TC_ERR_EXISTS, "este perfil já tem cofre"); return; }
+            if (tc_vault_exists(dir)) { reply_err(b, TC_ERR_EXISTS, "this profile already has a vault"); return; }
             if ((rc = tc_vault_create(dir, pw)) != TC_OK) { reply_err(b, rc, NULL); return; }
         }
         if (D.ctx) close_vault();
@@ -404,7 +412,7 @@ static void handle_op(const jobj *q, tc_buf *b)
         w_kstr(b, "contact_id", tc_my_contact_id(ctx));
         w_kstr(b, "my_id", tc_my_id(ctx));
         if (D.test_direct) w_kint(b, "direct_port", D.direct_port);
-        if (rc != TC_OK) {   /* cofre aberto, mas sem rede (ex.: tor ausente): dá para ler e enfileirar */
+        if (rc != TC_OK) {   /* vault open but no network (e.g. tor missing): reading and queueing still work */
             w_kstr(b, "net_error", err_code(rc));
             w_kstr(b, "net_message", rc == TC_ERR_TOR_MISSING ? tc_tor_help() : tc_strerror(rc));
         }
@@ -422,14 +430,14 @@ static void handle_op(const jobj *q, tc_buf *b)
         return;
     }
 
-    /* ------- daqui para baixo precisa de cofre aberto */
-    if (!D.ctx) { reply_err(b, TC_ERR_STATE, "cofre trancado"); return; }
+    /* ------- from here on an open vault is required */
+    if (!D.ctx) { reply_err(b, TC_ERR_STATE, "vault locked"); return; }
     const char *cid = jstr(q, "contact");
 
     if (!strcmp(op, "lock")) { close_vault(); w_kbool(b, "ok", 1); return; }
     if (!strcmp(op, "friends")) {
         tc_contact *list = calloc(MAX_CONTACTS, sizeof *list);
-        if (!list) { reply_err(b, TC_ERR, "sem memória"); return; }
+        if (!list) { reply_err(b, TC_ERR, "out of memory"); return; }
         int n = tc_contacts_list(D.ctx, list, MAX_CONTACTS);
         w_kbool(b, "ok", 1);
         w_raw(b, ",\"friends\":[");
@@ -448,12 +456,12 @@ static void handle_op(const jobj *q, tc_buf *b)
     }
     if (!strcmp(op, "add")) {
         const char *tcid = jstr(q, "tc_id");
-        if (!tcid) { reply_err(b, TC_ERR_INVALID, "falta \"tc_id\""); return; }
+        if (!tcid) { reply_err(b, TC_ERR_INVALID, "missing \"tc_id\""); return; }
         rc = tc_contact_add(D.ctx, tcid, jstr(q, "nick"), jstr(q, "note"));
         if (rc != TC_OK) { reply_err(b, rc, NULL); return; }
         tc_contact c;
         w_kbool(b, "ok", 1);
-        /* o id de contato é o fim do tc1:...; procurar pelo tc_id não existe na API: lista e compara */
+        /* the contact id is the end of tc1:...; the API has no lookup by tc_id: list and compare */
         tc_contact *list = calloc(MAX_CONTACTS, sizeof *list);
         if (list) {
             int n = tc_contacts_list(D.ctx, list, MAX_CONTACTS);
@@ -464,7 +472,7 @@ static void handle_op(const jobj *q, tc_buf *b)
         return;
     }
     if (!strcmp(op, "accept") || !strcmp(op, "reject") || !strcmp(op, "remove") || !strcmp(op, "mark_read")) {
-        if (!cid) { reply_err(b, TC_ERR_INVALID, "falta \"contact\""); return; }
+        if (!cid) { reply_err(b, TC_ERR_INVALID, "missing \"contact\""); return; }
         if (!strcmp(op, "accept")) rc = tc_contact_accept(D.ctx, cid);
         else if (!strcmp(op, "reject")) rc = tc_contact_reject(D.ctx, cid);
         else if (!strcmp(op, "remove")) rc = tc_contact_remove(D.ctx, cid);
@@ -474,7 +482,7 @@ static void handle_op(const jobj *q, tc_buf *b)
     }
     if (!strcmp(op, "rename")) {
         const char *nick = jstr(q, "nick");
-        if (!cid || !nick) { reply_err(b, TC_ERR_INVALID, "falta \"contact\" ou \"nick\""); return; }
+        if (!cid || !nick) { reply_err(b, TC_ERR_INVALID, "missing \"contact\" or \"nick\""); return; }
         rc = tc_contact_rename(D.ctx, cid, nick);
         if (rc != TC_OK) reply_err(b, rc, NULL); else w_kbool(b, "ok", 1);
         return;
@@ -489,7 +497,7 @@ static void handle_op(const jobj *q, tc_buf *b)
     if (!strcmp(op, "send")) {
         const char *text = jstr(q, "text");
         char mid[TC_MSGID_STRLEN];
-        if (!cid || !text) { reply_err(b, TC_ERR_INVALID, "falta \"contact\" ou \"text\""); return; }
+        if (!cid || !text) { reply_err(b, TC_ERR_INVALID, "missing \"contact\" or \"text\""); return; }
         if ((rc = tc_send(D.ctx, cid, text, mid)) != TC_OK) { reply_err(b, rc, NULL); return; }
         w_kbool(b, "ok", 1);
         w_kstr(b, "msg_id", mid);
@@ -499,9 +507,9 @@ static void handle_op(const jobj *q, tc_buf *b)
         int max = jint(q, "max", 50);
         if (max < 1) max = 1;
         if (max > 500) max = 500;
-        if (!cid) { reply_err(b, TC_ERR_INVALID, "falta \"contact\""); return; }
+        if (!cid) { reply_err(b, TC_ERR_INVALID, "missing \"contact\""); return; }
         tc_message *m = calloc((size_t)max, sizeof *m);
-        if (!m) { reply_err(b, TC_ERR, "sem memória"); return; }
+        if (!m) { reply_err(b, TC_ERR, "out of memory"); return; }
         int n = tc_history(D.ctx, cid, m, max);
         if (n < 0) { free(m); reply_err(b, n, NULL); return; }
         w_kbool(b, "ok", 1);
@@ -522,14 +530,14 @@ static void handle_op(const jobj *q, tc_buf *b)
         return;
     }
     if (!strcmp(op, "clear_history")) {
-        if (!cid) { reply_err(b, TC_ERR_INVALID, "falta \"contact\""); return; }
+        if (!cid) { reply_err(b, TC_ERR_INVALID, "missing \"contact\""); return; }
         rc = tc_history_clear(D.ctx, cid);
         if (rc != TC_OK) reply_err(b, rc, NULL); else w_kbool(b, "ok", 1);
         return;
     }
     if (!strcmp(op, "get_setting") || !strcmp(op, "set_setting")) {
         const char *key = jstr(q, "key");
-        if (!key) { reply_err(b, TC_ERR_INVALID, "falta \"key\""); return; }
+        if (!key) { reply_err(b, TC_ERR_INVALID, "missing \"key\""); return; }
         if (!strcmp(op, "set_setting")) {
             const char *val = jstr(q, "value");
             rc = tc_setting_set(D.ctx, key, val ? val : "");
@@ -544,18 +552,18 @@ static void handle_op(const jobj *q, tc_buf *b)
     }
     if (!strcmp(op, "change_password")) {
         const char *o = jstr(q, "old"), *n = jstr(q, "new");
-        if (!o || !n) { reply_err(b, TC_ERR_INVALID, "falta \"old\" ou \"new\""); return; }
+        if (!o || !n) { reply_err(b, TC_ERR_INVALID, "missing \"old\" or \"new\""); return; }
         rc = tc_change_password(D.ctx, o, n);
         if (rc != TC_OK) reply_err(b, rc, NULL); else w_kbool(b, "ok", 1);
         return;
     }
-    if (!strcmp(op, "_direct_port") && D.test_direct) {   /* só testes: onde o contato escuta */
+    if (!strcmp(op, "_direct_port") && D.test_direct) {   /* tests only: where the contact listens */
         if (!cid) { reply_err(b, TC_ERR_INVALID, NULL); return; }
         rc = tc__contact_set_direct_port(D.ctx, cid, (uint16_t)jint(q, "port", 0));
         if (rc != TC_OK) reply_err(b, rc, NULL); else w_kbool(b, "ok", 1);
         return;
     }
-    reply_err(b, TC_ERR_INVALID, "operação desconhecida");
+    reply_err(b, TC_ERR_INVALID, "unknown operation");
 }
 
 static void handle_line(client_t *c, const char *line)
@@ -565,7 +573,7 @@ static void handle_line(client_t *c, const char *line)
     w_raw(&b, "{\"id\":");
     if (jparse(line, &q) != 0) {
         w_raw(&b, "null");
-        reply_err(&b, TC_ERR_INVALID, "JSON inválido");
+        reply_err(&b, TC_ERR_INVALID, "invalid JSON");
     } else {
         const jfield *id = jget(&q, "id");
         if (id && id->type == 'n') { char t[32]; snprintf(t, sizeof t, "%.0f", id->num); w_raw(&b, t); }
@@ -629,7 +637,7 @@ static int default_socket(char *out, size_t n)
     if (mkdir(dir, 0700) != 0 && errno != EEXIST) return -1;
     struct stat st;
     if (stat(dir, &st) != 0 || st.st_uid != getuid() || (st.st_mode & 077)) {
-        fprintf(stderr, "termchatd: a pasta %s não é só deste usuário\n", dir);
+        fprintf(stderr, "termchatd: the folder %s is not private to this user\n", dir);
         return -1;
     }
     snprintf(out, n, "%s/termchatd.sock", dir);
@@ -645,12 +653,12 @@ static int listen_unix(const char *path)
     memset(&a, 0, sizeof a);
     a.sun_family = AF_UNIX;
     strcpy(a.sun_path, path);
-    /* Outro termchatd já atende? Então não rouba o socket. */
+    /* Is another termchatd already serving? Then do not steal the socket. */
     int probe = socket(AF_UNIX, SOCK_STREAM, 0);
     if (probe >= 0) {
         if (connect(probe, (struct sockaddr *)&a, sizeof a) == 0) {
             close(probe); close(fd);
-            fprintf(stderr, "termchatd: já existe um rodando em %s\n", path);
+            fprintf(stderr, "termchatd: one is already running on %s\n", path);
             return -2;
         }
         close(probe);
@@ -668,11 +676,11 @@ static void on_signal(int s) { (void)s; D.quit = 1; }
 
 static void usage(void)
 {
-    printf("termchatd %s - núcleo do TermChat em segundo plano (JSON por linha num socket Unix).\n\n"
-           "Uso: termchatd [opções]\n"
-           "  --socket <caminho>   padrão: $XDG_RUNTIME_DIR/termchat/termchatd.sock\n"
-           "  --tor <caminho>      executável do tor (padrão: procura sozinho)\n"
-           "  --ajuda, --versao\n", TC_VERSION);
+    printf("termchatd %s - TermChat core in the background (one JSON message per line on a Unix socket).\n\n"
+           "Usage: termchatd [options]\n"
+           "  --socket <path>      default: $XDG_RUNTIME_DIR/termchat/termchatd.sock\n"
+           "  --tor <path>         tor executable (default: found automatically)\n"
+           "  --help, --version\n", TC_VERSION);
 }
 
 int main(int argc, char **argv)
@@ -683,20 +691,20 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--socket") && i + 1 < argc) tc_strcpy(D.sock_path, argv[++i], sizeof D.sock_path);
         else if (!strcmp(argv[i], "--tor") && i + 1 < argc) tc_strcpy(D.tor_hint, argv[++i], sizeof D.tor_hint);
-        else if (!strcmp(argv[i], "--teste-direto")) { D.test_direct = 1; store_set_fast_kdf(1); }
-        else if (!strcmp(argv[i], "--versao")) { printf("termchatd %s (protocolo %d)\n", TC_VERSION, TCD_PROTO); return 0; }
-        else { usage(); return !strcmp(argv[i], "--ajuda") ? 0 : 2; }
+        else if (!strcmp(argv[i], "--test-direct") || !strcmp(argv[i], "--teste-direto")) { D.test_direct = 1; store_set_fast_kdf(1); }
+        else if (!strcmp(argv[i], "--version") || !strcmp(argv[i], "--versao")) { printf("termchatd %s (protocol %d)\n", TC_VERSION, TCD_PROTO); return 0; }
+        else { usage(); return (!strcmp(argv[i], "--help") || !strcmp(argv[i], "--ajuda")) ? 0 : 2; }
     }
-    if (sodium_init() < 0) { fprintf(stderr, "termchatd: libsodium não iniciou\n"); return 1; }
+    if (sodium_init() < 0) { fprintf(stderr, "termchatd: libsodium failed to initialize\n"); return 1; }
     if (!D.sock_path[0] && default_socket(D.sock_path, sizeof D.sock_path) != 0) return 1;
     D.listen_fd = listen_unix(D.sock_path);
     if (D.listen_fd == -2) return 3;
-    if (D.listen_fd < 0) { fprintf(stderr, "termchatd: não consegui abrir %s: %s\n", D.sock_path, strerror(errno)); return 1; }
+    if (D.listen_fd < 0) { fprintf(stderr, "termchatd: could not open %s: %s\n", D.sock_path, strerror(errno)); return 1; }
 
     signal(SIGPIPE, SIG_IGN);
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
-    fprintf(stderr, "termchatd %s ouvindo em %s\n", TC_VERSION, D.sock_path);
+    fprintf(stderr, "termchatd %s listening on %s\n", TC_VERSION, D.sock_path);
 
     while (!D.quit) {
         struct pollfd pf[MAX_CLIENTS + 1];
@@ -708,7 +716,7 @@ int main(int argc, char **argv)
             pf[np].events = POLLIN | (D.cl[i].out.len ? POLLOUT : 0);
             map[np++] = i;
         }
-        /* Com cofre aberto, o tc_poll espera pela rede; aqui só olhamos os clientes. */
+        /* With a vault open, tc_poll waits on the network; here we only look at the clients. */
         int r = poll(pf, (nfds_t)np, D.ctx ? 0 : 50);
         if (r > 0) {
             for (int j = 0; j < np; j++) {
@@ -734,7 +742,7 @@ int main(int argc, char **argv)
     }
 
     fprintf(stderr, "termchatd: encerrando\n");
-    if (D.ctx) tc_close(D.ctx);   /* fecha conexões com BYE e derruba o tor */
+    if (D.ctx) tc_close(D.ctx);   /* closes connections with BYE and shuts tor down */
     for (int i = 0; i < MAX_CLIENTS; i++) client_drop(&D.cl[i]);
     close(D.listen_fd);
     unlink(D.sock_path);

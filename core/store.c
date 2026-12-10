@@ -1,12 +1,12 @@
-/* Armazenamento local cifrado.
+/* Encrypted local storage.
  *
- * vault.tcv  : "TCV1" | opslimit u64 | memlimit u64 | sal[16] | nonce[24] | cifra(chave mestra)[48]
- *              A senha passa pelo Argon2id e a chave resultante embrulha a chave mestra
- *              (XChaCha20-Poly1305). Trocar a senha só reembrulha; os dados não mudam.
- * termchat.db: SQLite. Cada registro é nonce[24] | XChaCha20-Poly1305(dados), com dados
- *              associados que prendem o registro à sua tabela e chave. As chaves de busca
- *              são hashes BLAKE2b com chave (índice cego), então sem a senha o arquivo
- *              não revela contatos nem conteúdo.
+ * vault.tcv  : "TCV1" | opslimit u64 | memlimit u64 | salt[16] | nonce[24] | enc(master key)[48]
+ *              The password goes through Argon2id and the resulting key wraps the master key
+ *              (XChaCha20-Poly1305). Changing the password only rewraps it; the data does not change.
+ * termchat.db: SQLite. Each record is nonce[24] | XChaCha20-Poly1305(data), with associated
+ *              data that binds the record to its table and key. Lookup keys are keyed
+ *              BLAKE2b hashes (blind index), so without the password the file reveals
+ *              neither contacts nor content.
  */
 #include "internal.h"
 #include "sqlite3.h"
@@ -109,7 +109,7 @@ int store_vault_create(const char *dir, const char *password, uint8_t master_out
     tc_path_join(path, sizeof path, dir, VAULT_FILE);
     if (tc_file_exists(path)) return TC_ERR_EXISTS;
     tc_path_join(path, sizeof path, dir, DB_FILE);
-    remove(path);   /* banco antigo sem cofre é lixo ilegível */
+    remove(path);   /* an old database without a vault is unreadable garbage */
     randombytes_buf(master_out, 32);
     return vault_write(dir, password, master_out);
 }
@@ -194,7 +194,7 @@ out:
     return rc;
 }
 
-/* ------------------------------------------------------------ cifra de registros */
+/* ------------------------------------------------------------ record encryption */
 void store_hid(tc_store *st, const char *domain, const void *data, size_t n, char out[65])
 {
     uint8_t h[32];
@@ -237,7 +237,7 @@ static int unseal(tc_store *st, const char *table, const char *key, const uint8_
     return 0;
 }
 
-/* ------------------------------------------------------------ kv / contatos */
+/* ------------------------------------------------------------ kv / contacts */
 static int put_row(tc_store *st, const char *table, const char *hid, const void *data, size_t n)
 {
     tc_buf ct = {0};
@@ -313,14 +313,14 @@ int store_contact_each(tc_store *st, store_row_cb cb, void *user)
         if (unseal(st, "contacts", hid, sqlite3_column_blob(s, 1), (size_t)sqlite3_column_bytes(s, 1), &pt) == 0)
             cb(user, pt.p, pt.len);
         else
-            rc = TC_ERR;   /* registro adulterado: ignora e avisa */
+            rc = TC_ERR;   /* tampered record: skip it and report */
         buf_free(&pt);
     }
     sqlite3_finalize(s);
     return rc;
 }
 
-/* ------------------------------------------------------------ mensagens */
+/* ------------------------------------------------------------ messages */
 int store_msg_add(tc_store *st, const char *chid, const char *mid, int outgoing, int state,
                   const void *data, size_t n)
 {
@@ -358,7 +358,7 @@ int store_msg_exists(tc_store *st, const char *chid, const char *mid)
     return found;
 }
 
-/* Retorna o estado anterior (>=0) ou erro. Só avança o estado, nunca volta. */
+/* Returns the previous state (>=0) or an error. The state only moves forward. */
 int store_msg_set_state(tc_store *st, const char *chid, const char *mid, int state)
 {
     sqlite3_stmt *s = NULL;

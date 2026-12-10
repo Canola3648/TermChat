@@ -1,5 +1,5 @@
-/* Controle do tor instalado no sistema: achar o executável, iniciar com pasta própria,
- * autenticar por cookie na porta de controle e publicar o serviço onion. */
+/* Control of the system's tor: find the executable, start it with its own data folder,
+ * authenticate with a cookie on the control port and publish the onion service. */
 #include "internal.h"
 
 #include <stdio.h>
@@ -68,7 +68,7 @@ int tor_find(const char *hint, char *out, size_t outlen)
             p = e + 1;
         }
     }
-    /* Pasta tools/ ao lado do programa ou do projeto (instalação portátil). */
+    /* tools/ folder next to the program or the project (portable install). */
     char base[1024];
     const char *rel[] = {
 #ifdef _WIN32
@@ -85,7 +85,7 @@ int tor_find(const char *hint, char *out, size_t outlen)
             }
     }
 #ifndef _WIN32
-    /* O Debian instala em /usr/bin/tor; o Ubuntu em /usr/sbin/tor (fora do PATH de usuário comum). */
+    /* Debian installs /usr/bin/tor; Ubuntu installs /usr/sbin/tor (outside a regular user's PATH). */
     const char *fixed[] = { "/usr/bin/tor", "/usr/sbin/tor", "/usr/local/bin/tor", "/opt/homebrew/bin/tor" };
     for (size_t i = 0; i < sizeof fixed / sizeof fixed[0]; i++)
         if (is_file(fixed[i])) { tc_strcpy(out, fixed[i], outlen); return 0; }
@@ -93,7 +93,7 @@ int tor_find(const char *hint, char *out, size_t outlen)
     return -1;
 }
 
-/* ------------------------------------------------------------ processo */
+/* ------------------------------------------------------------ process */
 #ifdef _WIN32
 static void quote_arg(tc_buf *b, const char *a)
 {
@@ -164,7 +164,7 @@ static void sleep_ms(int ms)
 #endif
 }
 
-/* ------------------------------------------------------------ porta de controle */
+/* ------------------------------------------------------------ control port */
 static int ctrl_send(tc_tor *t, const char *line)
 {
     size_t n = strlen(line), off = 0;
@@ -179,12 +179,12 @@ static int ctrl_send(tc_tor *t, const char *line)
     return 0;
 }
 
-/* Lê uma resposta inteira (até a linha "NNN " final). */
+/* Reads a whole reply (up to the final "NNN " line). */
 static int ctrl_read(tc_tor *t, char *reply, size_t replylen, int timeout_ms)
 {
     int64_t until = tc_now_ms() + timeout_ms;
     for (;;) {
-        /* procura a linha final já recebida */
+        /* look for the final line already received */
         size_t start = 0;
         for (size_t i = 0; i + 1 < t->in.len; i++) {
             if (t->in.p[i] == '\r' && t->in.p[i + 1] == '\n') {
@@ -246,13 +246,13 @@ int tor_launch(tc_tor *t, const char *tor_exe, const char *data_dir, char *err, 
     char dir[1100], torrc[1200], portf[1200], cookie[1200], log[1300], logarg[1400], pid[32];
     tc_path_join(dir, sizeof dir, data_dir, "tor");
     tc_strcpy(t->dir, dir, sizeof t->dir);
-    if (tc_mkdirs(dir) != 0) { snprintf(err, errlen, "não consegui criar %s", dir); return TC_ERR_IO; }
+    if (tc_mkdirs(dir) != 0) { snprintf(err, errlen, "could not create %s", dir); return TC_ERR_IO; }
     tc_path_join(torrc, sizeof torrc, dir, "torrc");
     tc_path_join(portf, sizeof portf, dir, "control.port");
     tc_path_join(cookie, sizeof cookie, dir, "control_auth_cookie");
     tc_path_join(log, sizeof log, dir, "tor.log");
     snprintf(logarg, sizeof logarg, "notice file %s", log);
-    if (!tc_file_exists(torrc)) tc_file_write_atomic(torrc, "# gerenciado pelo TermChat\n", 26);
+    if (!tc_file_exists(torrc)) tc_file_write_atomic(torrc, "# managed by TermChat\n", 22);
     remove(portf);
 #ifdef _WIN32
     snprintf(pid, sizeof pid, "%lu", (unsigned long)GetCurrentProcessId());
@@ -272,24 +272,24 @@ int tor_launch(tc_tor *t, const char *tor_exe, const char *data_dir, char *err, 
         "--Log", logarg,
         NULL
     };
-    if (spawn(t, tor_exe, args) != 0) { snprintf(err, errlen, "não consegui iniciar %s", tor_exe); return TC_ERR_TOR; }
+    if (spawn(t, tor_exe, args) != 0) { snprintf(err, errlen, "could not start %s", tor_exe); return TC_ERR_TOR; }
 
     uint16_t cport = 0;
     int64_t until = tc_now_ms() + 30000;
     while (read_port_file(portf, &cport) != 0) {
-        if (!proc_alive(t)) { snprintf(err, errlen, "o tor fechou ao iniciar (veja %s)", log); tor_stop(t); return TC_ERR_TOR; }
-        if (tc_now_ms() > until) { snprintf(err, errlen, "o tor não abriu a porta de controle"); tor_stop(t); return TC_ERR_TOR; }
+        if (!proc_alive(t)) { snprintf(err, errlen, "tor exited during startup (see %s)", log); tor_stop(t); return TC_ERR_TOR; }
+        if (tc_now_ms() > until) { snprintf(err, errlen, "tor did not open its control port"); tor_stop(t); return TC_ERR_TOR; }
         sleep_ms(100);
     }
     t->ctrl = sock_connect_local(cport, 0);
-    if (t->ctrl == TC_BADSOCK) { snprintf(err, errlen, "sem conexão com a porta de controle"); tor_stop(t); return TC_ERR_TOR; }
+    if (t->ctrl == TC_BADSOCK) { snprintf(err, errlen, "no connection to the control port"); tor_stop(t); return TC_ERR_TOR; }
     sock_set_nonblock(t->ctrl);
 
     tc_buf ck = {0};
     char cmd[200], reply[2048];
     if (tc_file_read(cookie, &ck) != 0 || ck.len != 32) {
         buf_free(&ck);
-        snprintf(err, errlen, "cookie de autenticação do tor inválido");
+        snprintf(err, errlen, "invalid tor authentication cookie");
         tor_stop(t);
         return TC_ERR_TOR;
     }
@@ -298,18 +298,18 @@ int tor_launch(tc_tor *t, const char *tor_exe, const char *data_dir, char *err, 
     buf_free(&ck);
     int code = tor_cmd(t, cmd, reply, sizeof reply, 10000);
     sodium_memzero(cmd, sizeof cmd);
-    if (code != 250) { snprintf(err, errlen, "o tor recusou a autenticação"); tor_stop(t); return TC_ERR_TOR; }
-    /* Se o TermChat fechar (ou travar), o tor encerra junto. */
+    if (code != 250) { snprintf(err, errlen, "tor refused authentication"); tor_stop(t); return TC_ERR_TOR; }
+    /* If TermChat exits (or crashes), tor exits with it. */
     tor_cmd(t, "TAKEOWNERSHIP", reply, sizeof reply, 5000);
     tor_cmd(t, "RESETCONF __OwningControllerProcess", reply, sizeof reply, 5000);
 
     if (tor_cmd(t, "GETINFO net/listeners/socks", reply, sizeof reply, 10000) != 250) {
-        snprintf(err, errlen, "não consegui achar a porta SOCKS do tor");
+        snprintf(err, errlen, "could not find tor's SOCKS port");
         tor_stop(t);
         return TC_ERR_TOR;
     }
     char *q = strstr(reply, "127.0.0.1:");
-    if (!q) { snprintf(err, errlen, "porta SOCKS do tor inesperada"); tor_stop(t); return TC_ERR_TOR; }
+    if (!q) { snprintf(err, errlen, "unexpected tor SOCKS port"); tor_stop(t); return TC_ERR_TOR; }
     t->socks_port = (uint16_t)atoi(q + 10);
     return TC_OK;
 }

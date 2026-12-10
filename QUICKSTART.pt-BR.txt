@@ -1,5 +1,5 @@
-TermChat 0.1 - versão portátil para Windows 10/11
-=================================================
+TermChat 0.1 - versão portátil para Windows 10/11 (guia rápido em português)
+==============================================================================
 
 Não precisa instalar nada. Esta pasta já tem o programa (termchat.exe),
 os temas (themes) e o Tor (tools\tor). O resto é o código-fonte.
@@ -23,21 +23,23 @@ COMO CONVERSAR ENTRE OS DOIS PCs
 1. Nos dois PCs, digite /id e Enter. O ID (tc1:...) é copiado sozinho.
 2. Mande o ID de um para o outro por um canal que você confia.
 3. No PC 1: /add <ID do PC 2> <apelido>     (cole o ID com Ctrl+V)
-4. No PC 2 aparece o pedido. Digite: /aceitar
+4. No PC 2 aparece o pedido. Digite: /accept   (ou /aceitar)
 5. Tecle Tab para abrir a conversa e escreva. Enter envia.
    [fila] = esperando o outro ficar online, [enviado], [entregue].
-6. Opcional: /verificar nos dois PCs e confiram se o código é igual.
+6. Opcional: /verify (ou /verificar) nos dois PCs e confiram se o código é igual.
 
-OUTROS COMANDOS: /ajuda (ou F1). Sair: /sair ou Ctrl+Q.
+OUTROS COMANDOS: /help ou /ajuda (ou F1). Sair: /quit, /sair ou Ctrl+Q.
+IDIOMA: o TermChat segue o idioma do sistema. Para trocar: /lang pt ou /lang en.
 
 SE ALGO FALTAR
 Ao abrir, o TermChat confere se o Tor, os temas e a pasta de dados estão ok
-e avisa o que falta. Para só conferir, sem abrir: termchat.exe --verificar
+e avisa o que falta. Para só conferir, sem abrir: termchat.exe --check   (ou --verificar)
 
 ONDE FICAM OS DADOS
 %APPDATA%\TermChat\<perfil>   (cofre cifrado; a pasta do programa não guarda nada)
 Para ter outra identidade no mesmo PC: "+ criar novo cofre" na lista.
-Para abrir direto um cofre, sem a lista: termchat.exe --perfil nome
-Para trocar o tema:                       /tema ambar   (ou dos-azul, fosforo-verde)
+Para abrir direto um cofre, sem a lista: termchat.exe --profile nome   (ou --perfil)
+Para trocar o tema:                       /theme amber   (ou dos-blue, green-phosphor)
 
-O Tor incluso é o Tor Expert Bundle 0.4.9.17 oficial (licenças em tools\tor\licencas).
+O Tor incluso é o Tor Expert Bundle 0.4.9.17 oficial (licenças em tools\tor\licenses).
+O TermChat é software livre sob a GNU GPL v3.0 ou posterior (veja LICENSE).

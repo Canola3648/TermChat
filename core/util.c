@@ -80,7 +80,7 @@ int buf_str16(tc_buf *b, const char *s)
     return buf_u16(b, (uint16_t)n) || buf_append(b, s, n);
 }
 
-/* ------------------------------------------------------------ leitor */
+/* ------------------------------------------------------------ reader */
 void rd_init(tc_rd *r, const void *p, size_t len) { r->p = p; r->len = len; r->off = 0; r->err = 0; }
 
 const uint8_t *rd_bytes(tc_rd *r, size_t n)
@@ -168,11 +168,11 @@ int b32_decode(const char *in, uint8_t *out, size_t n)
             bits -= 8;
         }
     }
-    if (bits > 0 && (acc & ((1u << bits) - 1))) return -1;  /* bits de sobra devem ser zero */
+    if (bits > 0 && (acc & ((1u << bits) - 1))) return -1;  /* leftover bits must be zero */
     return o == n ? 0 : -1;
 }
 
-/* ------------------------------------------------------------ tempo */
+/* ------------------------------------------------------------ time */
 int64_t tc_now(void) { return (int64_t)time(NULL); }
 
 int64_t tc_now_ms(void)
@@ -186,7 +186,7 @@ int64_t tc_now_ms(void)
 #endif
 }
 
-/* ------------------------------------------------------------ strings / arquivos */
+/* ------------------------------------------------------------ strings / files */
 void tc_strcpy(char *dst, const char *src, size_t dstlen)
 {
     if (!dstlen) return;
@@ -300,7 +300,7 @@ int tc_utf8_valid(const char *s, size_t n)
     return 1;
 }
 
-/* Apelido: sem espaços nem controles, até TC_MAX_NICK bytes, UTF-8 inteiro. */
+/* Nickname: no spaces or control characters, up to TC_MAX_NICK bytes, whole UTF-8 characters. */
 void tc_sanitize_nick(const char *in, char *out, size_t outlen)
 {
     size_t o = 0;

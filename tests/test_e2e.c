@@ -1,5 +1,5 @@
-/* Duas (e três) instâncias no mesmo PC, ligadas direto por TCP local (sem Tor):
- * pedido de contato, aceite, fila antes do aceite, ACK, fila offline, recusa e identidade falsa. */
+/* Two (and three) instances on the same machine, linked directly over local TCP (no Tor):
+ * contact request, acceptance, queue before acceptance, ACK, offline queue, rejection and a fake identity. */
 #include "internal.h"
 #include "testutil.h"
 #include <time.h>
@@ -43,8 +43,8 @@ static tc_ctx *mk(const char *name, const char *nick)
     char dir[512];
     test_dir(dir, sizeof dir, name);
     tc_ctx *c = NULL;
-    if (tc_vault_create(dir, "senha-de-teste") != TC_OK) return NULL;
-    if (tc_open(&c, dir, "senha-de-teste") != TC_OK) return NULL;
+    if (tc_vault_create(dir, "test-password") != TC_OK) return NULL;
+    if (tc_open(&c, dir, "test-password") != TC_OK) return NULL;
     tc_setting_set(c, "apelido", nick);
     return c;
 }
@@ -52,10 +52,10 @@ static tc_ctx *mk(const char *name, const char *nick)
 static tc_ctx *reopen(tc_ctx *c)
 {
     char dir[1024];
-    tc_strcpy(dir, ((tc_store *)c)->dir, sizeof dir);   /* tc_store é o 1º campo do contexto */
+    tc_strcpy(dir, ((tc_store *)c)->dir, sizeof dir);   /* tc_store is the context's first field */
     tc_close(c);
     tc_ctx *n = NULL;
-    return tc_open(&n, dir, "senha-de-teste") == TC_OK ? n : NULL;
+    return tc_open(&n, dir, "test-password") == TC_OK ? n : NULL;
 }
 
 int main(void)
@@ -76,11 +76,11 @@ int main(void)
     strcpy(b_id, tc_my_contact_id(B));
     strcpy(c_id, tc_my_contact_id(C));
 
-    /* 1. A adiciona B e já deixa uma mensagem na fila */
-    CHECK_RC(tc_contact_add(A, tc_my_id(B), "bob", "oi, é a Alice"), TC_OK);
+    /* 1. A adds B and leaves a message in the queue right away */
+    CHECK_RC(tc_contact_add(A, tc_my_id(B), "bob", "hi, it's Alice"), TC_OK);
     CHECK_RC(tc__contact_set_direct_port(A, b_id, pb), TC_OK);
     char mid[TC_MSGID_STRLEN];
-    CHECK_RC(tc_send(A, b_id, "fila antes do aceite", mid), TC_OK);
+    CHECK_RC(tc_send(A, b_id, "queued before acceptance", mid), TC_OK);
     CHECK(pump_until(&rb.requests, 1, 5000));
     tc_contact c;
     if (getenv("TC_DEBUG")) {
@@ -92,26 +92,26 @@ int main(void)
     CHECK(c.state == TC_CONTACT_PENDING_IN && strcmp(c.id, a_id) == 0);
     CHECK(rb.received == 0);
 
-    /* 2. B aceita: conecta de volta, A vira contato e a fila sai */
+    /* 2. B accepts: connects back, A becomes a contact and the queue goes out */
     CHECK_RC(tc__contact_set_direct_port(B, a_id, pa), TC_OK);
     CHECK_RC(tc_contact_accept(B, a_id), TC_OK);
     CHECK(pump_until(&ra.delivered, 1, 5000));
     CHECK(ra.accepted == 1);
-    CHECK(rb.received == 1 && strcmp(rb.last_text, "fila antes do aceite") == 0);
+    CHECK(rb.received == 1 && strcmp(rb.last_text, "queued before acceptance") == 0);
 
-    /* 3. conversa nos dois sentidos, com acentos */
+    /* 3. conversation both ways, with accented text */
     CHECK_RC(tc_send(B, a_id, "olá, ação, coração ♥", mid), TC_OK);
     CHECK(pump_until(&ra.received, 1, 3000));
     CHECK(strcmp(ra.last_text, "olá, ação, coração ♥") == 0);
     CHECK(pump_until(&rb.delivered, 1, 3000));
 
-    /* 4. fila offline: B fecha, A manda, B volta */
+    /* 4. offline queue: B closes, A sends, B comes back */
     B = reopen(B);
     g_all[1] = B;
     CHECK(B != NULL);
     if (!B) DONE();
     CHECK(pump_until(&ra.offline, 1, 3000));
-    CHECK_RC(tc_send(A, b_id, "mensagem enquanto você estava fora", mid), TC_OK);
+    CHECK_RC(tc_send(A, b_id, "message while you were away", mid), TC_OK);
     pump_until(NULL, 0, 300);
     CHECK_RC(tc_contact_find(A, "bob", &c), TC_OK);
     CHECK(c.queued == 1 && !c.online);
@@ -121,18 +121,18 @@ int main(void)
     CHECK_RC(tc__contact_set_direct_port(B, a_id, pa), TC_OK);
     CHECK_RC(tc__contact_set_direct_port(A, b_id, pb), TC_OK);
     CHECK(pump_until(&rb.received, 1, 5000));
-    CHECK(strcmp(rb.last_text, "mensagem enquanto você estava fora") == 0);
+    CHECK(strcmp(rb.last_text, "message while you were away") == 0);
     CHECK(pump_until(&ra.delivered, 2, 5000));
     pump_until(NULL, 0, 300);
     CHECK_RC(tc_contact_find(A, "bob", &c), TC_OK);
     CHECK(c.queued == 0 && c.online);
     tc_message *hist = calloc(50, sizeof *hist);
     int n = tc_history(B, a_id, hist, 50);
-    CHECK(n == 3);   /* sem duplicatas */
-    if (n == 3) CHECK(hist[1].outgoing && strcmp(hist[2].text, "mensagem enquanto você estava fora") == 0);
+    CHECK(n == 3);   /* no duplicates */
+    if (n == 3) CHECK(hist[1].outgoing && strcmp(hist[2].text, "message while you were away") == 0);
     free(hist);
 
-    /* 5. C pede, B recusa; pedidos novos de C são ignorados */
+    /* 5. C asks, B rejects; new requests from C are ignored */
     CHECK_RC(tc_contact_add(C, tc_my_id(B), "bob", NULL), TC_OK);
     CHECK_RC(tc__contact_set_direct_port(C, b_id, pb), TC_OK);
     CHECK(pump_until(&rb.requests, 1, 5000));
@@ -144,7 +144,7 @@ int main(void)
     tc_contact list[8];
     CHECK_RC(tc_contacts_list(B, list, 8), 1);
 
-    /* 6. identidade falsa: A acha que fala com "eva", mas na porta está C */
+    /* 6. fake identity: A thinks it talks to "eva", but C is on that port */
     uint8_t raw[35], fpk[32], fsk[64];
     char onion[60], b32[60], fake[200];
     randombytes_buf(raw, 34); raw[34] = 3;
@@ -162,7 +162,7 @@ int main(void)
     CHECK(!c.online && ra.online == on0);
     CHECK(rc.requests == 0);
 
-    /* 7. código de segurança igual nos dois lados */
+    /* 7. the safety code matches on both sides */
     char s1[64], s2[64];
     CHECK_RC(tc_safety_code(A, b_id, s1, sizeof s1), TC_OK);
     CHECK_RC(tc_safety_code(B, a_id, s2, sizeof s2), TC_OK);

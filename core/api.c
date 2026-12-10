@@ -1,4 +1,4 @@
-/* API pública do núcleo: cofre, contatos, mensagens, fila offline e o laço de eventos. */
+/* Public core API: vault, contacts, messages, offline queue and the event loop. */
 #include "internal.h"
 
 #include <ctype.h>
@@ -23,7 +23,7 @@
 #define REQ_PER_HOUR       20
 #define MAX_CONNS          128
 
-/* ================================================================ tipos */
+/* ================================================================ types */
 struct conn_s;
 
 typedef struct contact_s {
@@ -35,11 +35,11 @@ typedef struct contact_s {
     char     note[256];
     int      state, ephemeral, unread;
     int64_t  created;
-    /* em tempo de execução */
-    struct conn_s *conn;      /* conexão pronta em uso */
+    /* runtime only */
+    struct conn_s *conn;      /* ready connection in use */
     int64_t  next_try_ms;
     int      backoff_s;
-    uint16_t direct_port;     /* só testes */
+    uint16_t direct_port;     /* tests only */
 } contact_t;
 
 enum { CS_CONNECTING, CS_SOCKS_METHOD, CS_SOCKS_CONNECT, CS_HS, CS_READY };
@@ -82,38 +82,38 @@ struct tc_ctx {
     int       req_count;
 };
 
-/* ================================================================ erros */
+/* ================================================================ errors */
 const char *tc_strerror(int err)
 {
     switch (err) {
     case TC_OK: return "ok";
-    case TC_ERR_PASSWORD: return "senha incorreta";
-    case TC_ERR_NOT_FOUND: return "não encontrado";
-    case TC_ERR_EXISTS: return "já existe";
-    case TC_ERR_TOR_MISSING: return "tor não encontrado";
-    case TC_ERR_TOR: return "falha ao controlar o tor";
-    case TC_ERR_INVALID: return "dado inválido";
-    case TC_ERR_IO: return "erro de leitura/escrita no disco";
-    case TC_ERR_NO_VAULT: return "este perfil ainda não tem cofre";
-    case TC_ERR_STATE: return "operação não permitida agora";
-    case TC_ERR_WEAK_PASS: return "senha curta demais (mínimo 8 caracteres)";
-    default: return "erro";
+    case TC_ERR_PASSWORD: return "wrong password";
+    case TC_ERR_NOT_FOUND: return "not found";
+    case TC_ERR_EXISTS: return "already exists";
+    case TC_ERR_TOR_MISSING: return "tor not found";
+    case TC_ERR_TOR: return "failed to control tor";
+    case TC_ERR_INVALID: return "invalid data";
+    case TC_ERR_IO: return "disk read/write error";
+    case TC_ERR_NO_VAULT: return "this profile has no vault yet";
+    case TC_ERR_STATE: return "operation not allowed right now";
+    case TC_ERR_WEAK_PASS: return "password too short (minimum 8 characters)";
+    default: return "error";
     }
 }
 
 const char *tc_tor_help(void)
 {
 #ifdef _WIN32
-    return "Instale o Tor Expert Bundle (https://www.torproject.org/download/tor/), "
-           "descompacte e coloque a pasta do tor.exe no PATH, ou rode com --tor <caminho do tor.exe>.";
+    return "Install the Tor Expert Bundle (https://www.torproject.org/download/tor/), "
+           "unpack it and put the tor.exe folder on PATH, or run with --tor <path to tor.exe>.";
 #elif defined(__APPLE__)
-    return "Instale o tor com 'brew install tor' ou rode com --tor <caminho>.";
+    return "Install tor with 'brew install tor' or run with --tor <path>.";
 #else
-    return "Instale o tor pelo gerenciador de pacotes (ex.: 'sudo apt install tor') ou rode com --tor <caminho>.";
+    return "Install tor with your package manager (e.g. 'sudo apt install tor') or run with --tor <path>.";
 #endif
 }
 
-/* ================================================================ eventos */
+/* ================================================================ events */
 static void emit(tc_ctx *ctx, tc_event_type type, contact_t *c, const char *mid, const char *text,
                  int64_t ts, int state, int progress)
 {
@@ -146,7 +146,7 @@ static int onion_valid(const char *s)
     for (int i = 0; i < 56; i++) low[i] = (char)tolower((unsigned char)s[i]);
     low[56] = 0;
     if (b32_decode(low, raw, 35) != 0) return 0;
-    return raw[34] == 3;   /* versão 3 */
+    return raw[34] == 3;   /* version 3 */
 }
 
 static void make_tcid(const char *onion, const uint8_t pk[32], char out[TC_TCID_STRLEN])
@@ -173,7 +173,7 @@ static int parse_tcid(const char *s, char onion[57], uint8_t pk[32])
     return 0;
 }
 
-/* ================================================================ contatos */
+/* ================================================================ contacts */
 static int contact_save(tc_ctx *ctx, contact_t *c)
 {
     tc_buf b = {0};
@@ -278,7 +278,7 @@ static void unique_nick(tc_ctx *ctx, contact_t *self, const char *want, char out
 {
     char base[TC_MAX_NICK + 1];
     tc_sanitize_nick(want, base, sizeof base);
-    if (!base[0]) tc_strcpy(base, "contato", sizeof base);
+    if (!base[0]) tc_strcpy(base, "contact", sizeof base);
     tc_strcpy(out, base, TC_MAX_NICK + 1);
     for (int i = 2; contact_by_nick(ctx, out, self) && i < 1000; i++) {
         base[TC_MAX_NICK - 5] = 0;
@@ -299,7 +299,7 @@ static void fill_contact(tc_ctx *ctx, contact_t *c, tc_contact *o)
     o->queued = store_msg_count_outbox(&ctx->st, c->hid);
 }
 
-/* ================================================================ conexões */
+/* ================================================================ connections */
 static conn_t *conn_new(tc_ctx *ctx, tc_sock fd, int initiator, contact_t *c)
 {
     int n = 0;
@@ -345,7 +345,7 @@ static void conn_flush(tc_ctx *ctx, conn_t *k)
     while (!k->dead && k->out.len > 0 && k->st != CS_CONNECTING) {
         long r = sock_send(k->fd, k->out.p, k->out.len);
         if (r == -1) return;
-        if (r < 0) { conn_close(ctx, k, "erro ao enviar"); return; }
+        if (r < 0) { conn_close(ctx, k, "send error"); return; }
         buf_consume(&k->out, (size_t)r);
     }
     if (!k->dead && k->close_after_flush && k->out.len == 0) conn_close(ctx, k, NULL);
@@ -354,7 +354,7 @@ static void conn_flush(tc_ctx *ctx, conn_t *k)
 static int send_body(tc_ctx *ctx, conn_t *k, const tc_buf *body)
 {
     if (k->dead || k->st != CS_READY) return -1;
-    if (stream_seal(&k->ss, body->p, body->len, &k->out) != 0) { conn_close(ctx, k, "erro de cifra"); return -1; }
+    if (stream_seal(&k->ss, body->p, body->len, &k->out) != 0) { conn_close(ctx, k, "encryption error"); return -1; }
     conn_flush(ctx, k);
     return 0;
 }
@@ -402,7 +402,7 @@ static void begin_hs_initiator(tc_ctx *ctx, conn_t *k)
     conn_flush(ctx, k);
 }
 
-/* ------------------------------------------------------------ mensagens de saída */
+/* ------------------------------------------------------------ outgoing messages */
 typedef struct { tc_buf list; } outbox_acc;
 
 static int outbox_cb(void *user, int outgoing, int state, const uint8_t *data, size_t n)
@@ -429,7 +429,7 @@ static void flush_outbox(tc_ctx *ctx, contact_t *c)
         if (!blob || n < 16) break;
         tc_buf body = {0};
         buf_u8(&body, TC_M_MSG);
-        buf_append(&body, blob, n);          /* id | horário | texto */
+        buf_append(&body, blob, n);          /* id | time | text */
         int ok = send_body(ctx, k, &body) == 0;
         buf_free(&body);
         if (!ok) break;
@@ -461,10 +461,10 @@ static void contact_became_accepted(tc_ctx *ctx, contact_t *c)
     c->state = TC_CONTACT_ACCEPTED;
     c->backoff_s = BACKOFF_MIN_S;
     contact_save(ctx, c);
-    emit(ctx, TC_EV_CONTACT_UPDATED, c, NULL, "aceito", 0, c->state, 0);
+    emit(ctx, TC_EV_CONTACT_UPDATED, c, NULL, "accepted", 0, c->state, 0);
 }
 
-/* ------------------------------------------------------------ conexão pronta */
+/* ------------------------------------------------------------ connection ready */
 static void on_ready(tc_ctx *ctx, conn_t *k)
 {
     k->st = CS_READY;
@@ -479,12 +479,12 @@ static void on_ready(tc_ctx *ctx, conn_t *k)
     hs_wipe(&k->hs);
     contact_t *c = k->c;
     if (c->conn && c->conn != k && !c->conn->dead) {
-        /* Duas conexões com o mesmo contato: fica a iniciada pelo lado de chave menor. */
+        /* Two connections with the same contact: keep the one started by the side with the smaller key. */
         int me_smaller = memcmp(ctx->id_pk, c->pk, 32) < 0;
         int keep_new = (k->initiator == me_smaller);
         if (!keep_new) { k->c = NULL; k->close_after_flush = 1; conn_close(ctx, k, NULL); return; }
         conn_t *old = c->conn;
-        c->conn = k;          /* troca sem anunciar offline */
+        c->conn = k;          /* swap without announcing offline */
         old->c = NULL;
         old->close_after_flush = 1;
         conn_flush(ctx, old);
@@ -503,7 +503,7 @@ static void on_ready(tc_ctx *ctx, conn_t *k)
     }
 }
 
-/* ------------------------------------------------------------ mensagens de entrada */
+/* ------------------------------------------------------------ incoming messages */
 static void handle_unknown_req(tc_ctx *ctx, conn_t *k, tc_rd *r)
 {
     char onion[64], nick[256], note[256];
@@ -540,14 +540,14 @@ static void handle_body(tc_ctx *ctx, conn_t *k, const uint8_t *body, size_t n)
         return;
     }
     contact_t *c = k->c;
-    if (!c) return;   /* conexão duplicada sendo encerrada */
+    if (!c) return;   /* duplicate connection being closed */
 
     switch (type) {
     case TC_M_CONTACT_REQ: {
         char onion[64];
         rd_str8(&r, onion, sizeof onion);
         if (c->state == TC_CONTACT_PENDING_OUT) {
-            /* os dois se adicionaram: vira contato */
+            /* both added each other: they become contacts */
             contact_became_accepted(ctx, c);
             send_simple(ctx, k, TC_M_CONTACT_ACCEPT);
             flush_outbox(ctx, c);
@@ -570,7 +570,7 @@ static void handle_body(tc_ctx *ctx, conn_t *k, const uint8_t *body, size_t n)
         const uint8_t *txt = rd_bytes(&r, len);
         if (r.err || len == 0 || len > TC_MAX_TEXT || !tc_utf8_valid((const char *)txt, len) ||
             memchr(txt, 0, len)) {
-            conn_close(ctx, k, "mensagem malformada");
+            conn_close(ctx, k, "malformed message");
             return;
         }
         char mid[33];
@@ -613,8 +613,8 @@ static void handle_body(tc_ctx *ctx, conn_t *k, const uint8_t *body, size_t n)
     }
     case TC_M_PING: send_simple(ctx, k, TC_M_PONG); break;
     case TC_M_PONG: break;
-    case TC_M_BYE: conn_close(ctx, k, "o contato saiu"); break;
-    default: break;   /* tipos futuros são ignorados */
+    case TC_M_BYE: conn_close(ctx, k, "contact left"); break;
+    default: break;   /* future types are ignored */
     }
 }
 
@@ -625,7 +625,7 @@ static void handle_frame(tc_ctx *ctx, conn_t *k, const uint8_t *data, size_t n)
         size_t bl = 0;
         if (!body) { conn_close(ctx, k, NULL); return; }
         if (stream_open(&k->ss, data, n, body, &bl) != 0) {
-            conn_close(ctx, k, "quadro inválido (possível adulteração)");
+            conn_close(ctx, k, "invalid frame (possible tampering)");
         } else {
             handle_body(ctx, k, body, bl);
         }
@@ -638,7 +638,7 @@ static void handle_frame(tc_ctx *ctx, conn_t *k, const uint8_t *data, size_t n)
         if (k->hs_step == 0) {
             uint8_t m3[TC_HS3_LEN];
             if (hs_read_msg2(&k->hs, data, n) != 0 || sodium_memcmp(k->hs.peer_id, k->c->pk, 32) != 0) {
-                conn_close(ctx, k, "identidade do contato não confere");
+                conn_close(ctx, k, "contact identity does not match");
                 return;
             }
             hs_msg3(&k->hs, ctx->id_pk, ctx->id_sk, m3);
@@ -681,11 +681,11 @@ static void handle_frame(tc_ctx *ctx, conn_t *k, const uint8_t *data, size_t n)
 static const char *socks_err(int rep)
 {
     switch (rep) {
-    case 1: return "falha geral do SOCKS";
-    case 4: return "contato inalcançável (offline?)";
-    case 5: return "conexão recusada";
-    case 6: return "tempo esgotado no Tor";
-    default: return "falha ao conectar pelo Tor";
+    case 1: return "general SOCKS failure";
+    case 4: return "contact unreachable (offline?)";
+    case 5: return "connection refused";
+    case 6: return "Tor timed out";
+    default: return "failed to connect through Tor";
     }
 }
 
@@ -695,7 +695,7 @@ static void process_input(tc_ctx *ctx, conn_t *k)
         if (k->dead) return;
         if (k->st == CS_SOCKS_METHOD) {
             if (k->in.len < 2) return;
-            if (k->in.p[0] != 5 || k->in.p[1] != 0) { conn_close(ctx, k, "SOCKS recusou"); return; }
+            if (k->in.p[0] != 5 || k->in.p[1] != 0) { conn_close(ctx, k, "SOCKS refused"); return; }
             buf_consume(&k->in, 2);
             uint8_t req[5 + 62 + 2];
             char host[64];
@@ -714,7 +714,7 @@ static void process_input(tc_ctx *ctx, conn_t *k)
             if (k->in.len < 5) return;
             if (k->in.p[0] != 5 || k->in.p[1] != 0) { conn_close(ctx, k, socks_err(k->in.p[1])); return; }
             size_t need = k->in.p[3] == 1 ? 10 : k->in.p[3] == 4 ? 22 : k->in.p[3] == 3 ? (size_t)7 + k->in.p[4] : 0;
-            if (!need) { conn_close(ctx, k, "resposta SOCKS inválida"); return; }
+            if (!need) { conn_close(ctx, k, "invalid SOCKS reply"); return; }
             if (k->in.len < need) return;
             buf_consume(&k->in, need);
             begin_hs_initiator(ctx, k);
@@ -724,7 +724,7 @@ static void process_input(tc_ctx *ctx, conn_t *k)
             const uint8_t *d;
             size_t n;
             int r = frame_peek(&k->in, &d, &n);
-            if (r < 0) { conn_close(ctx, k, "quadro inválido"); return; }
+            if (r < 0) { conn_close(ctx, k, "invalid frame"); return; }
             if (r == 0) return;
             uint8_t *copy = malloc(n);
             if (!copy) { conn_close(ctx, k, NULL); return; }
@@ -738,7 +738,7 @@ static void process_input(tc_ctx *ctx, conn_t *k)
     }
 }
 
-/* ================================================================ laço */
+/* ================================================================ loop */
 static void timers(tc_ctx *ctx)
 {
     int64_t now = tc_now_ms();
@@ -747,10 +747,10 @@ static void timers(tc_ctx *ctx)
         int prog = 0;
         char sum[128];
         if (tor_bootstrap(&ctx->tor, &prog, sum, sizeof sum) != TC_OK) {
-            set_net(ctx, TC_NET_ERROR, 0, "o tor parou de responder");
-            for (conn_t *k = ctx->conns; k; k = k->next) conn_close(ctx, k, "tor parou");
+            set_net(ctx, TC_NET_ERROR, 0, "tor stopped responding");
+            for (conn_t *k = ctx->conns; k; k = k->next) conn_close(ctx, k, "tor stopped");
         } else if (ctx->net != TC_NET_ONLINE) {
-            if (prog >= 100) set_net(ctx, TC_NET_ONLINE, 100, "conectado à rede Tor");
+            if (prog >= 100) set_net(ctx, TC_NET_ONLINE, 100, "connected to the Tor network");
             else if (prog != ctx->progress || ctx->net != TC_NET_BOOTSTRAP) set_net(ctx, TC_NET_BOOTSTRAP, prog, sum);
         }
         ctx->next_tor_check = now + (ctx->net == TC_NET_ONLINE ? 10000 : 700);
@@ -772,11 +772,11 @@ static void timers(tc_ctx *ctx)
         if (k->dead) continue;
         if (k->st != CS_READY) {
             int64_t lim = k->initiator ? CONNECT_TIMEOUT_MS : ACCEPT_HS_TIMEOUT_MS;
-            if (now - k->created_ms > lim) conn_close(ctx, k, "tempo esgotado");
+            if (now - k->created_ms > lim) conn_close(ctx, k, "timed out");
         } else if (k->unknown_peer) {
             if (now - k->created_ms > UNKNOWN_TIMEOUT_MS) conn_close(ctx, k, NULL);
         } else {
-            if (now - k->last_rx_ms > DEAD_AFTER_MS) conn_close(ctx, k, "sem resposta");
+            if (now - k->last_rx_ms > DEAD_AFTER_MS) conn_close(ctx, k, "no response");
             else if (now - k->last_ping_ms > PING_EVERY_MS) { k->last_ping_ms = now; send_simple(ctx, k, TC_M_PING); }
         }
     }
@@ -843,9 +843,9 @@ int tc_poll(tc_ctx *ctx, int timeout_ms)
     for (conn_t *k = ctx->conns; k; k = k->next) {
         if (k->dead) continue;
         if (k->st == CS_CONNECTING) {
-            if (FD_ISSET(k->fd, &es)) { conn_close(ctx, k, "não conectou"); continue; }
+            if (FD_ISSET(k->fd, &es)) { conn_close(ctx, k, "could not connect"); continue; }
             if (!FD_ISSET(k->fd, &ws)) continue;
-            if (sock_connect_result(k->fd) != 0) { conn_close(ctx, k, "não conectou"); continue; }
+            if (sock_connect_result(k->fd) != 0) { conn_close(ctx, k, "could not connect"); continue; }
             if (k->via_socks) {
                 static const uint8_t hello[3] = { 5, 1, 0 };
                 k->st = CS_SOCKS_METHOD;
@@ -861,14 +861,14 @@ int tc_poll(tc_ctx *ctx, int timeout_ms)
             for (;;) {
                 long n = sock_recv(k->fd, tmp, sizeof tmp);
                 if (n > 0) {
-                    if (k->in.len + (size_t)n > 4 * (TC_FRAME_MAX + 2)) { conn_close(ctx, k, "excesso de dados"); break; }
+                    if (k->in.len + (size_t)n > 4 * (TC_FRAME_MAX + 2)) { conn_close(ctx, k, "too much data"); break; }
                     buf_append(&k->in, tmp, (size_t)n);
                     if ((size_t)n < sizeof tmp) break;
                 } else if (n == -1) {
                     break;
                 } else {
                     process_input(ctx, k);
-                    conn_close(ctx, k, "conexão encerrada");
+                    conn_close(ctx, k, "connection closed");
                     break;
                 }
             }
@@ -881,7 +881,7 @@ int tc_poll(tc_ctx *ctx, int timeout_ms)
     return TC_OK;
 }
 
-/* ================================================================ cofre */
+/* ================================================================ vault */
 int tc_profile_name_valid(const char *name);
 
 int tc_default_data_dir(const char *profile, char *out, size_t outlen)
@@ -1015,7 +1015,7 @@ int tc_change_password(tc_ctx *ctx, const char *old_pw, const char *new_pw)
 
 int tc_backup(tc_ctx *ctx, const char *dest_file) { return store_backup(&ctx->st, dest_file); }
 
-/* ================================================================ rede */
+/* ================================================================ network */
 void tc_set_tor_path(tc_ctx *ctx, const char *path) { tc_strcpy(ctx->tor_path, path, sizeof ctx->tor_path); }
 
 int tc_start(tc_ctx *ctx, tc_event_cb cb, void *user)
@@ -1027,12 +1027,12 @@ int tc_start(tc_ctx *ctx, tc_event_cb cb, void *user)
     char exe[1024], saved[1024] = "";
     tc_setting_get(ctx, "tor", saved, sizeof saved);
     if (tor_find(ctx->tor_path[0] ? ctx->tor_path : saved, exe, sizeof exe) != 0) {
-        set_net(ctx, TC_NET_ERROR, 0, "tor não encontrado");
+        set_net(ctx, TC_NET_ERROR, 0, "tor not found");
         return TC_ERR_TOR_MISSING;
     }
     ctx->listen_port = 0;
     ctx->listen_fd = sock_listen_local(&ctx->listen_port);
-    if (ctx->listen_fd == TC_BADSOCK) { set_net(ctx, TC_NET_ERROR, 0, "não consegui abrir porta local"); return TC_ERR; }
+    if (ctx->listen_fd == TC_BADSOCK) { set_net(ctx, TC_NET_ERROR, 0, "could not open a local port"); return TC_ERR; }
 
     set_net(ctx, TC_NET_STARTING, 0, exe);
     char err[300];
@@ -1051,7 +1051,7 @@ int tc_start(tc_ctx *ctx, tc_event_cb cb, void *user)
         tor_stop(&ctx->tor);
         sock_close(ctx->listen_fd);
         ctx->listen_fd = TC_BADSOCK;
-        set_net(ctx, TC_NET_ERROR, 0, "o tor recusou publicar o serviço onion");
+        set_net(ctx, TC_NET_ERROR, 0, "tor refused to publish the onion service");
         return rc;
     }
     if (!ctx->onion_key[0]) {
@@ -1067,7 +1067,7 @@ int tc_start(tc_ctx *ctx, tc_event_cb cb, void *user)
     make_tcid(ctx->onion, ctx->id_pk, ctx->my_tcid);
     ctx->started = 1;
     ctx->next_tor_check = 0;
-    set_net(ctx, TC_NET_BOOTSTRAP, 0, "conectando à rede Tor");
+    set_net(ctx, TC_NET_BOOTSTRAP, 0, "connecting to the Tor network");
     for (int i = 0; i < ctx->ncontacts; i++) ctx->contacts[i]->next_try_ms = 0;
     return TC_OK;
 }
@@ -1088,7 +1088,7 @@ int tc__start_direct(tc_ctx *ctx, tc_event_cb cb, void *user, uint16_t *listen_p
     make_tcid(ctx->onion, ctx->id_pk, ctx->my_tcid);
     ctx->direct = 1;
     ctx->started = 1;
-    set_net(ctx, TC_NET_ONLINE, 100, "modo direto (teste)");
+    set_net(ctx, TC_NET_ONLINE, 100, "direct mode (test)");
     return TC_OK;
 }
 
@@ -1110,7 +1110,7 @@ int tc_net_status_get(tc_ctx *ctx, int *progress)
 const char *tc_my_id(tc_ctx *ctx) { return ctx->my_tcid[0] ? ctx->my_tcid : NULL; }
 const char *tc_my_contact_id(tc_ctx *ctx) { return ctx->id_hex; }
 
-/* ================================================================ contatos (API) */
+/* ================================================================ contacts (API) */
 int tc_contact_add(tc_ctx *ctx, const char *tc_id, const char *nickname, const char *note)
 {
     char onion[57];
@@ -1140,7 +1140,7 @@ int tc_contact_add(tc_ctx *ctx, const char *tc_id, const char *nickname, const c
     c->backoff_s = BACKOFF_MIN_S;
     c->next_try_ms = 0;
     contact_save(ctx, c);
-    emit(ctx, TC_EV_CONTACT_UPDATED, c, NULL, "adicionado", 0, c->state, 0);
+    emit(ctx, TC_EV_CONTACT_UPDATED, c, NULL, "added", 0, c->state, 0);
     return TC_OK;
 }
 
@@ -1166,7 +1166,7 @@ int tc_contact_reject(tc_ctx *ctx, const char *contact_id)
     c->note[0] = 0;
     store_msg_clear(&ctx->st, c->hid, 0);
     contact_save(ctx, c);
-    emit(ctx, TC_EV_CONTACT_UPDATED, c, NULL, "recusado", 0, c->state, 0);
+    emit(ctx, TC_EV_CONTACT_UPDATED, c, NULL, "rejected", 0, c->state, 0);
     return TC_OK;
 }
 
@@ -1197,7 +1197,7 @@ int tc_contact_rename(tc_ctx *ctx, const char *contact_id, const char *nickname)
     if (contact_by_nick(ctx, nick, c)) return TC_ERR_EXISTS;
     tc_strcpy(c->nick, nick, sizeof c->nick);
     contact_save(ctx, c);
-    emit(ctx, TC_EV_CONTACT_UPDATED, c, NULL, "renomeado", 0, c->state, 0);
+    emit(ctx, TC_EV_CONTACT_UPDATED, c, NULL, "renamed", 0, c->state, 0);
     return TC_OK;
 }
 
@@ -1267,7 +1267,7 @@ void tc_mark_read(tc_ctx *ctx, const char *contact_id)
     if (c && c->unread) { c->unread = 0; contact_save(ctx, c); }
 }
 
-/* ================================================================ mensagens (API) */
+/* ================================================================ messages (API) */
 int tc_send(tc_ctx *ctx, const char *contact_id, const char *text, char out_msg_id[TC_MSGID_STRLEN])
 {
     contact_t *c = contact_by_id(ctx, contact_id);
@@ -1289,7 +1289,7 @@ int tc_send(tc_ctx *ctx, const char *contact_id, const char *text, char out_msg_
     if (rc != TC_OK) return rc;
     if (out_msg_id) memcpy(out_msg_id, mid, sizeof mid);
     if (c->conn) flush_outbox(ctx, c);
-    else if (!has_pending_conn(ctx, c)) c->next_try_ms = 0;   /* tenta já */
+    else if (!has_pending_conn(ctx, c)) c->next_try_ms = 0;   /* try right away */
     return TC_OK;
 }
 
@@ -1332,7 +1332,7 @@ int tc_history_clear(tc_ctx *ctx, const char *contact_id)
     return store_msg_clear(&ctx->st, c->hid, 1);
 }
 
-/* ================================================================ configurações */
+/* ================================================================ settings */
 int tc_setting_get(tc_ctx *ctx, const char *key, char *out, size_t outlen)
 {
     char name[96];
@@ -1356,7 +1356,7 @@ int tc_setting_set(tc_ctx *ctx, const char *key, const char *value)
     return store_kv_set(&ctx->st, name, value, strlen(value));
 }
 
-/* ================================================================ verificação inicial */
+/* ================================================================ startup check */
 int tc_check_environment(const char *data_dir, const char *tor_hint, tc_env_report *r)
 {
     memset(r, 0, sizeof *r);
@@ -1372,7 +1372,7 @@ int tc_check_environment(const char *data_dir, const char *tor_hint, tc_env_repo
     return (r->tor_ok && r->data_ok) ? TC_OK : TC_ERR;
 }
 
-/* ================================================================ perfis */
+/* ================================================================ profiles */
 int tc_profile_name_valid(const char *name)
 {
     size_t n = name ? strlen(name) : 0;
@@ -1397,7 +1397,7 @@ int tc_profiles_list(char names[][TC_PROFILE_MAX], int max)
     char probe[1100], base[1100];
     if (tc_default_data_dir("x", probe, sizeof probe) != TC_OK) return 0;
     tc_strcpy(base, probe, sizeof base);
-    base[strlen(base) - 2] = 0;   /* tira o separador e o "x" */
+    base[strlen(base) - 2] = 0;   /* drop the separator and the "x" */
     int n = 0;
 #ifdef _WIN32
     char pat[1200];
