@@ -62,7 +62,9 @@ if(WIN32 AND NOT MSVC)
 endif()
 # termchat.exe goes to the project root, next to themes/ and tools/tor/:
 # so copying the folder is enough to take it to another computer.
-set_target_properties(termchat_ui PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}")
+if(WIN32)   # on Linux the binary stays in the build folder (use cmake --install)
+  set_target_properties(termchat_ui PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}")
+endif()
 
 # ---------------------------------------------------------------- tests
 enable_testing()

@@ -122,7 +122,7 @@ int main(int argc, char **argv)
     sendl(&A, "this is not json");
     CHECK(expect(&A, "\"ok\":false", "JSON", 3000));
     sendl(&A, "{\"id\":2,\"op\":\"friends\"}");
-    CHECK(expect(&A, "\"id\":2", "trancado", 3000));
+    CHECK(expect(&A, "\"id\":2", "vault locked", 3000));
 
     /* create both vaults (create also opens them) */
     sendl(&A, "{\"id\":3,\"op\":\"create\",\"profile\":\"alice\",\"password\":\"test-password\",\"nick\":\"Alice\"}");
